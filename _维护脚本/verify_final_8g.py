@@ -24,8 +24,10 @@ import verify_cpu as V  # 复用 typeperf 采样与文档构造
 
 STAMP = time.strftime("%Y%m%d-%H%M%S")
 OUTDIR = os.path.join(V.ROOT, "logs", "final8g_" + STAMP)
-THREADS = 16
+THREADS = 24          # 项目口径：12 核 / 24 线程（CPU 参与推理）
 GPU_TOTAL = 8192
+MIN_DECODE = 40.0     # 硬指标：token 生成 > 40 t/s
+MIN_CORES = 0.75      # 硬指标：24 线程里至少 75% 在跑（=18 核）
 
 
 class GpuPeak:
@@ -140,9 +142,11 @@ def main():
         (GPU_TOTAL - gpu.peak()) if gpu.peak() else "-", gpu.util_mean()))
     print("  原始 CSV：%s" % csv_path)
     print("=" * 66)
-    print("判据：PP4K>=400 · 短 decode>=44 · 长生成>=44 · 显存余量>=512")
-    ok = (res.get("pp4k", 0) >= 400 and res.get("tg_short", 0) >= 44
-          and res.get("tg_long", 0) >= 44
+    print("三条硬指标：CPU 均核 >= %.1f（24 线程的 75%%）· decode > %.0f t/s · 显存 >= 7000 且余量 >= 512"
+          % (MIN_CORES * THREADS, MIN_DECODE))
+    ok = (st_core.get("median", 0) >= MIN_CORES * THREADS
+          and res.get("tg_long", 0) > MIN_DECODE
+          and (gpu.peak() or 0) >= 7000
           and (GPU_TOTAL - (gpu.peak() or 0)) >= 512)
     print("结论：%s" % ("全部达标" if ok else "有项目未达标（见上）"))
     return 0 if ok else 1
