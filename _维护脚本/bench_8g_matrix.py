@@ -79,6 +79,8 @@ A_WIN = []
 B_COMMON = ["--mmproj", MMPROJ, "--no-mmproj-offload"] + KVQ8 + A_WIN
 # B 组结论：整层专家 E=8（--n-cpu-moe 32）最优，C 组线程扫描固定用它
 C_COMMON = B_COMMON + ["--n-cpu-moe", "32"]
+# D/U 组用落地值：E=7（--n-cpu-moe 33）+ 16 线程
+U_COMMON = B_COMMON + ["--n-cpu-moe", "33", "-t", "16", "--threads-batch", "16"]
 
 # name, ctx, 额外参数, 说明
 GROUPS = [
@@ -149,6 +151,16 @@ GROUPS = [
     #       而实测是 33.9 / 479 —— 保守口径会把 96K 档压到 E=7，需确认少这一层到底差多少。
     ("D1", 98304, B_COMMON + ["--n-cpu-moe", "33", "-t", "16", "--threads-batch", "16"],
      "E=7 + 16 线程（预算保守口径算出来的档）", {"load_mode": "none"}),
+
+    # ------------------------------------------------------------------
+    # U 组：-ub（物理批大小）扫描。已定的 96K 配置下，prefill 每个 ubatch 都要把
+    #       17.7 GiB 专家张量搬一遍 PCIe（op-offload 判定 batch≥32），所以 ub 越大、
+    #       搬运次数越少 —— 这是 prefill 最后一个可能的大杠杆。代价是 compute 缓冲变大。
+    # ------------------------------------------------------------------
+    ("U1", 98304, U_COMMON + ["-ub", "1024"], "对照组：ub 1024（当前落地值）",
+     {"load_mode": "none"}),
+    ("U2", 98304, U_COMMON + ["-ub", "1536"], "ub 1536", {"load_mode": "none"}),
+    ("U3", 98304, U_COMMON + ["-ub", "2048"], "ub 2048", {"load_mode": "none"}),
 ]
 
 

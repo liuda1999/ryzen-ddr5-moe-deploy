@@ -211,9 +211,17 @@ set "KV_OFFLOAD="         REM on / off；off = KV 留内存（省显存，适合小显存卡）
 
 REM 性能参数（统一，不分显存档位）—— 依据 2026-10-17 在 GTX 1060 3GB 上的实测：
 
-REM   UB = 物理批大小（-ub）。512→1024：预填充 177.9 → 246.3 t/s（+38%）、解码 23.28 → 23.31
-REM        （不变）、显存 +146 MiB；再上 2048 反而掉到 222.7（-10%）。故统一 1024。
-REM        注意：改大 UB 必须同步调大 GPU_FIXED_MIB，否则层数会算多 → 越界分页（暴跌）。
+REM   UB = 物理批大小（-ub）。两条实测结论不同，按显存档位分开：
+REM     · 3 GB 纯 CPU 路线（--cpu-moe）：512→1024 预填充 177.9 → 246.3（+38%）、
+REM       再上 2048 反而掉到 222.7（-10%）。故 6 GB 及以下保持 1024。
+REM     · 8 GB 及以上（MoE 被 op-offload 交给显卡）：prefill 每个 ubatch 都要把
+REM       17.7 GiB 专家张量搬一遍 PCIe，ub 翻倍 = 搬运次数减半。2026-10-22 在
+REM       RTX 2070 8GB / 96K / E=7 / 16 线程实测：
+REM         ub 1024 → PP4K 466.8 / PP16K 396.9 / decode 46.1 / compute 660 MiB
+REM         ub 1536 → PP4K 473.7 / PP16K 410.0 / decode 46.1
+REM         ub 2048 → PP4K 680.5（+46%）/ PP16K 550.6（+39%）/ decode 45.5 / compute 914 MiB
+REM       故 8 GB 及以上用 2048。注意：compute 缓冲从 660 涨到 914 MiB，
+REM       GPU_FIXED_MIB 必须同步上调（见 :BUILD_GPU_ARGS 里的分带覆盖），否则层数会算多 → 越界分页。
 set "UB=1024"
 
 REM   FA = Flash Attention（on / off / auto）。本机实测对预填充的贡献在噪声内（175.7 vs 177.9），
@@ -255,6 +263,8 @@ set "GPU_MMPROJ_MIB=1134"     REM 视觉塔 offload 到显卡时占的专用显存。2026-10-2
 set "GPU_MMPROJ_MIN_GAIN=8"   REM auto 模式下：省掉视觉塔能让可用层数多出这么多层以上，就自动不载它
 
 set "GPU_SLACK_MIN_MIB=512"   REM 算完层数后必须剩下的显存余量；不足就先让视觉塔腾地方
+
+set "GPU_BAND_HIGH_UB=7000"   REM ≥ 它（8/12/14/16G 带）走 ub 2048 + compute 预算 900 MiB；以下保持 ub 1024 + 600（3~6G 是纯 CPU 卸专家路线，实测 ub 2048 反而慢 10%）
 
 set "GPU_VRAM_BAND_T2=11000"  REM 显存分带阈值（MiB）：低于它算 8G 带（8192/6144/4096/3072）
 
@@ -2812,6 +2822,13 @@ exit /b 0
 if /i "%GPU_MODE%"=="manual" goto :BGA_MANUAL
 
 REM ---------- auto ----------
+
+REM 8 GB 及以上：ub 2048（prefill 少搬一半 PCIe）+ compute 预算同步上调到 900 MiB。
+REM 实测 compute 缓冲从 660（ub1024）涨到 914（ub2048），预算里只写 600 会算多一层 → 贴顶分页。
+REM 6 GB 及以下不跟：那条路线是 --cpu-moe（MoE 全在 CPU），ub 2048 实测反而慢 10%。
+if %GPU_TOTAL_MIB% GEQ %GPU_BAND_HIGH_UB% set "UB=2048"
+
+if %GPU_TOTAL_MIB% GEQ %GPU_BAND_HIGH_UB% set "GPU_FIXED_MIB=900"
 
 REM 0.3.3 起取消「中端显存带强制 q8_0 KV + 视觉塔常驻」这条**组合**策略。它的前提
 REM 「显存越大、上显存的专家层越多越划算」在 2026-10-22 被 8 GB 卡实测推翻：7 层专家

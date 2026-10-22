@@ -175,6 +175,8 @@ MoE 每 token 只激活少数专家（本模型 **256 选 8**），算术强度�
 | `CHECK_HOST` | `127.0.0.1` | 就绪探测用这个，**不要改成 0.0.0.0** |
 | `PORT` | `35035` | 与 `开放局域网端口_OpenLanPort.bat` 绑定 |
 | `KEY_FILE` | `%ROOT%api-key.txt` | 首次启动自动生成；**此文件不进仓库内容分发** |
+| `UB` | `1024`，8 GB 及以上由 `:BUILD_GPU_ARGS` 覆盖为 **2048**（0.3.5） | 物理批大小。8G+ 走 op-offload 时 prefill 按 ubatch 搬 17.7 GiB 专家过 PCIe，ub 翻倍 = 搬运减半（PP4K +46%）；3\~6G 是纯 CPU 卸专家，ub 2048 反而慢 10% |
+| `GPU_FIXED_MIB` | `600`，8 GB 及以上覆盖为 **900**（0.3.5） | 计算缓冲 + CUDA 上下文。ub 2048 实测 compute 914 MiB，按 600 算会多放一层 → 贴顶分页 |
 | `READY_TIMEOUT` | `480` 秒（0.3.4 起；原 300） | 轮询 `/health` 返回 200 才算真就绪（不是端口通就算）。`--load-mode none` 启动要真读 20.6 GiB，冷盘 60~120 s，300 s 会误判 |
 | `IDLE_SLEEP_SEC` | `7200` 秒（2 小时） | `--sleep-idle-seconds`：空闲这么久就释放 KV/显存/内存。**llama.cpp 默认是 -1（永不释放）**，本项目刻意设为 2 小时防长期占 20 GB 内存 |
 

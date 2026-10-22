@@ -315,13 +315,13 @@ slot print_timing: prompt processing, n_tokens = 15849, progress = 1.00, t = 275
 ```
 
 `n_tokens` 就是这次请求的 prompt 长度。prefill 速度取决于显卡：
-**8 GB（RTX 2070，0.3.4 配置）实测 460 token/秒**、3 GB 标定卡约 70 token/秒，所以：
+**8 GB（RTX 2070，0.3.5 配置）实测 616 token/秒**、3 GB 标定卡约 70 token/秒，所以：
 
 | prompt 长度 | 首次等待时间 |
 | --- | --- |
-| 1,000 token | 约 2 秒（8 GB）/ 约 15 秒（3 GB） |
-| 4,000 token | 约 9 秒 / 约 1 分钟 |
-| 15,000 token | 约 33 秒 / 约 3.5 分钟 |
+| 1,000 token | 约 1.6 秒（8 GB）/ 约 15 秒（3 GB） |
+| 4,000 token | 约 7 秒 / 约 1 分钟 |
+| 15,000 token | 约 24 秒 / 约 3.5 分钟 |
 
 **为什么 prompt 会这么长？** 常见来源：
 
