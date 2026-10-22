@@ -888,7 +888,7 @@ echo   配置/SETUP     32K 是最低档（短任务 / 无 N 卡兜底）；内存定上限、显存定速
 echo                  16G 内存 + 4G 以上显存 → IQ3_S，可到 64K
 echo                  32G 内存（16G*2 双通道）→ Q4_K_M，可到 64K
 echo                  64G 内存 → Q4_K_M 及以上，96K~192K 看显存
-echo                  推荐/recommended：8G→96K  12G→128K  16G→160K  24G+→192K
+echo                  推荐/recommended：8G→96K  12G/14G→128K  16G 及以上→192K
 echo   速度/SPEED     短对话约 21~24 t/s，填满后随长度缓降 / short chat ~21-24 t/s, drops as ctx fills
 echo                  约每多填 1 千 token 慢 0.7 ms；30K 约 15 t/s，64K 填满约 11 t/s
 echo   线程/THREAD    全部档位均为 24 线程 / 24 threads for every tier
@@ -1852,9 +1852,12 @@ if not defined VRH exit /b 0
 
 if %VRH% LEQ 0 exit /b 0
 
-if %VRH% GEQ 22000 ( set "REC_TIER=7" & set "REC_TIER_NAME=极限档"     & set "REC_CTX_HINT=192K" & exit /b 0 )
-
-if %VRH% GEQ 15000 ( set "REC_TIER=6" & set "REC_TIER_NAME=长上下文档" & set "REC_CTX_HINT=160K" & exit /b 0 )
+REM 16 GB 显存档直接给 192K（2026-10-22 按 8G 实测参数外推）：
+REM   16 GB / 192K 预算 = 16384 - 其它 ~400 - compute 900 - KV(q8 1966) - 96 = 13022 MiB，
+REM   非专家 40 层占 1600，剩 11422 给专家 → 16 层（上限 16），余量仍有 3422 MiB。
+REM   实测峰值推算约 12400 MiB，也就是 16 GB 卡上还剩 4 GB 左右，正好拿来换上下文。
+REM 24 GB 及以上同档（192K 已是本模型原生窗口的 73%，再大没有收益）。
+if %VRH% GEQ 15000 ( set "REC_TIER=7" & set "REC_TIER_NAME=极限档"     & set "REC_CTX_HINT=192K" & exit /b 0 )
 
 if %VRH% GEQ 11000 ( set "REC_TIER=5" & set "REC_TIER_NAME=超长档"     & set "REC_CTX_HINT=128K" & exit /b 0 )
 
