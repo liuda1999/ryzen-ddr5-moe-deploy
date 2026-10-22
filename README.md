@@ -4,14 +4,16 @@
 
 # 消费级显卡部署 30B\~35B MoE 大模型 AI 服务
 
-> **核心目的**：让**消费级显卡** —— 那些 **4 GB / 8 GB / 12 GB** 的普通家用、游戏显卡 ——
+> **核心目的**：让**消费级显卡** —— 那些 **4 GB / 8 GB / 12 GB / 14 GB / 16 GB** 的普通家用、游戏显卡 ——
 > 跑动 **30B\~35B 的 MoE 架构大模型**，在本机拥有一套**随时可用的本地 AI 服务**。
 > 不租云、不买专业卡、数据不出本机。
 >
 > **关键做法**：**显存与内存「混合用」** —— 每 token 必读的非专家权重放显存，
-> 剩余显存继续把**专家层**也搬上显存，占大头的专家权重留内存；没有独显时纯 CPU 兜底。
+> 剩余显存继续把**专家层**也搬上显存，占大头的专家权重留内存由 CPU 算；没有独显时纯 CPU 兜底。
 >
-> **优先级**：**实用性与生成速度优先**。设计目标 25 token/s；标定卡 GTX 1060 3GB 实测 **22\~24 t/s**。
+> **实测基线**（RTX 2070 8 GB / 96K 上下文 / Q4_K_M / q8_0 KV）：
+> **生成 43.5 token/s、读提示 613 token/s、显存 7.4 / 8 GB、CPU 23.7 / 24 线程**。
+> 更小的卡（3 GB，GTX 1060）实测 22\~24 token/s。
 
 > **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型，不是 Q2 / IQ2 的“极限压缩”版。**
 >
@@ -22,8 +24,8 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue)](#三运行环境要求)
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与实测规律)
 [![Backend](https://img.shields.io/badge/backend-llama.cpp%20CUDA%2FCPU-green)](https://github.com/ggml-org/llama.cpp)
-[![Goal](https://img.shields.io/badge/goal-25%20token%2Fs-success)](#六档位与速度)
-[![Release](https://img.shields.io/badge/release-0.3.2-orange)](../../releases)
+[![Goal](https://img.shields.io/badge/goal-40%2B%20token%2Fs-success)](#六档位与速度)
+[![Release](https://img.shields.io/badge/release-0.3.7-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
@@ -32,7 +34,7 @@
 
 ---
 
-## 0.3.6 8 GB 验收与 12 / 16 GB 比例外推（2026-10-22）
+## 0.3.6 / 0.3.7 8 GB 验收、12 / 14 / 16 GB 比例外推（2026-10-22）
 
 验收口径按三条硬指标（`_维护脚本\verify_final_8g.py`，typeperf 每秒采样）：
 **① CPU 尽可能跑满 ② 显存用掉 7 GB 多一点 ③ token 生成 > 40 t/s**。
