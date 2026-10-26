@@ -272,7 +272,19 @@ set "GPU_LAYER_MIB=40"        REM 每层「非专家权重」≈40 MiB（实测 
 
 set "GPU_EXPERT_LAYER_MIB=500" REM 每层「MoE 专家权重」≈500 MiB（Q4_K_M 实测单层 432~498 MiB，取最大 498 上取整，防越界分页）
 
-set "GPU_FIXED_MIB=600"       REM 计算缓冲 + CUDA 上下文（不含 KV）。按 UB=1024 标定：ub512 时实测约 413，ub1024 实测 +146~160 → 约 573，取 600
+set "GPU_FIXED_MIB=600"       REM 计算缓冲 + CUDA 上下文（不含 KV）。按 UB=1024 标定：ub512 时实测约 413，ub1024 实测 +146~160 → 约 573，取 600；3~4 GB 带按实测覆盖为 620（见 GPU_BAND_SMALL）
+
+REM 3~4 GB 专用：620 不是拍脑袋，是 2026-10-26 在 GTX 1060 3GB 上扫出来的「prefill 不塌」线。
+REM 现象（64K 档，同一张卡、同一提示 12000 token、连续采样 350 ms）：
+REM   32 层 → 峰值 2749，prefill 292.0 t/s，decode 23.24
+REM   36 层 → 峰值 2843，prefill 209.5 t/s  ← 塌 28%
+REM   38 层 → 峰值 2899，prefill 210.2 t/s
+REM 32K 档 40 层（峰值 2795）仍是 296.7，不掉。可见塌的不是「层数」而是「采样峰值 > ~2760」，
+REM 且只在 KV 更大的 64K 档触发：sampler 抓的是稳态，prefill 的瞬时计算缓冲还要再高 100~150，
+REM 一旦顶到驱动可用上限（total 3072 - reserved 107），WDDM 就用共享内存兜底，prefill 直接腰斩。
+REM 结论：这块卡的真实安全线约 2760，不是标称 3072。620 的预留刚好让 64K 稳在 32 层、
+REM 32K 仍能封顶 40 层（baseline ≈ 400 时实测 40/40）。
+REM 教训：把 fixed 压到 380 试过，64K 能多上 6 层但 prefill 从 292 掉到 210，净亏。
 
 set "GPU_SAFETY_MIB=96"       REM 安全垫：留出余量，驱动就不必回收 llama 的页（调大更保险、更慢）
 
@@ -283,6 +295,8 @@ set "GPU_MMPROJ_MIN_GAIN=8"   REM auto 模式下：省掉视觉塔能让可用�
 set "GPU_SLACK_MIN_MIB=512"   REM 算完层数后必须剩下的显存余量；不足就先让视觉塔腾地方
 
 set "GPU_BAND_HIGH_UB=7000"   REM ≥ 它（8/12/14/16G 带）走 ub 2048 + compute 预算 900 MiB；以下保持 ub 1024 + 600（3~6G 是纯 CPU 卸专家路线，实测 ub 2048 反而慢 10%）
+
+set "GPU_BAND_SMALL=5120"     REM ≤ 它（3~4G 带）用 620 覆盖计算缓冲预算：实测这块卡的真实安全线约 2760 MiB（标称 3072 - reserved 107 - prefill 瞬时尖峰），压到 380 会让 64K 档多上 6 层但 prefill 腰斩
 
 set "GPU_VRAM_BAND_T2=11000"  REM 显存分带阈值（MiB）：低于它算 8G 带（8192/6144/4096/3072）
 
@@ -2858,6 +2872,9 @@ REM 6 GB 及以下不跟：那条路线是 --cpu-moe（MoE 全在 CPU），ub 20
 if %GPU_TOTAL_MIB% GEQ %GPU_BAND_HIGH_UB% set "UB=2048"
 
 if %GPU_TOTAL_MIB% GEQ %GPU_BAND_HIGH_UB% set "GPU_FIXED_MIB=900"
+
+REM 3~4 GB 带覆盖成实测的 620（见上方 GPU_FIXED_MIB 的扫点记录）。顺序统一为「先大卡、后小卡」。
+if %GPU_TOTAL_MIB% LEQ %GPU_BAND_SMALL% set "GPU_FIXED_MIB=620"
 
 REM 0.3.3 起取消「中端显存带强制 q8_0 KV + 视觉塔常驻」这条**组合**策略。它的前提
 REM 「显存越大、上显存的专家层越多越划算」在 2026-10-22 被 8 GB 卡实测推翻：7 层专家

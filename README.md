@@ -13,7 +13,7 @@
 >
 > **实测基线**（RTX 2070 8 GB / 96K 上下文 / Q4_K_M / q8_0 KV）：
 > **生成约 45 token/s（16 线程推算，24 线程实测 43.5）、读提示 613 token/s、显存 7.4 / 8 GB、CPU 15.8 / 16 线程**。
-> 更小的卡（3 GB，GTX 1060）实测 22\~24 token/s。
+> 更小的卡（3 GB，GTX 1060）实测 **32K 档 24.4 token/s、64K 档 23.4 token/s**（读提示 296 / 292）。
 
 > **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型，不是 Q2 / IQ2 的“极限压缩”版。**
 >
@@ -25,7 +25,7 @@
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与实测规律)
 [![Backend](https://img.shields.io/badge/backend-llama.cpp%20CUDA%2FCPU-green)](https://github.com/ggml-org/llama.cpp)
 [![Goal](https://img.shields.io/badge/goal-40%2B%20token%2Fs-success)](#六档位与速度)
-[![Release](https://img.shields.io/badge/release-0.3.8-orange)](../../releases)
+[![Release](https://img.shields.io/badge/release-0.3.9-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
@@ -34,7 +34,7 @@
 
 ---
 
-> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.8）都写在
+> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.9）都写在
 > [`Releases`](../../releases) 里；本文只讲**当前版本怎么用、为什么这么设计**。
 
 ---
@@ -134,7 +134,7 @@ Get-CimInstance Win32_PhysicalMemory |
 | 显存 | 短对话生成 | 建议档位 | 备注 |
 |---|---|---|---|
 | 无独显 / 核显 / A·I 卡 | 约 **15.6 t/s** | **32K 起** | 纯 CPU 兜底，永远可用 |
-| **3 GB**（GTX 1060） | **22\~24 t/s** | **64K**（自动加 q8_0 KV） | 标定卡；填满 62K 约 11 t/s |
+| **3 GB**（GTX 1060） | **23.4 t/s**（64K 档）/ **24.4**（32K 档） | **64K**（自动加 q8_0 KV） | 标定卡；32K 档 40 层、64K 档 32 层；填满 62K 约 11 t/s |
 | **4 GB** | 约 22 t/s（估） | **64K** | 静态 37 层；96K 起自动关视觉塔换层数 |
 | **8 GB** | **43\~47 t/s**（RTX 2070 实测） | **96K**（可选 64\~96K） | 专家 7 层上显存；prefill 613 t/s、16 线程 15.8 核 |
 | **12 GB** | 50\~60 t/s（估） | **128K**（可选 96\~128K） | 专家 12 层（按 8G 外推） |
@@ -226,8 +226,8 @@ set "MODEL=%ROOT%llama.cpp\models\你的模型.gguf"
 | **1 短任务档** | **32K** | 8192 | 无 N 卡 / ≤4 G | 16 / 24 GB | **40** |
 | 2 中档 | 48K | 12288 | ≤4 G | 16 / 24 GB | 39 |
 | **3 标准档** | **64K** | 16384 | **4 G** | 16 / 24 GB | 35 |
-| 4 长文档档 | 96K | 24576 | **8 G** | 17 / 25 GB | 27 |
-| 5 超长档 | 128K | 32768 | **12 G** | 17 / 25 GB | 19 |
+| 4 长文档档 | 96K | 24576 | **8 G** | 17 / 25 GB | 26 |
+| 5 超长档 | 128K | 32768 | **12 G** | 17 / 25 GB | 18 |
 | 6 长上下文档 | 160K | 40960 | **14 G** | 18 / 26 GB | 10 |
 | 7 极限档 | 192K | 49152 | 24 G 及以上 | 18 / 26 GB | 见下 |
 
