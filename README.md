@@ -12,7 +12,7 @@
 > 剩余显存继续把**专家层**也搬上显存，占大头的专家权重留内存由 CPU 算；没有独显时纯 CPU 兜底。
 >
 > **实测基线**（RTX 2070 8 GB / 96K 上下文 / Q4_K_M / q8_0 KV）：
-> **生成 43.5 token/s、读提示 613 token/s、显存 7.4 / 8 GB、CPU 23.7 / 24 线程**。
+> **生成约 45 token/s（16 线程推算，24 线程实测 43.5）、读提示 613 token/s、显存 7.4 / 8 GB、CPU 15.8 / 16 线程**。
 > 更小的卡（3 GB，GTX 1060）实测 22\~24 token/s。
 
 > **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型，不是 Q2 / IQ2 的“极限压缩”版。**
@@ -25,7 +25,7 @@
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与实测规律)
 [![Backend](https://img.shields.io/badge/backend-llama.cpp%20CUDA%2FCPU-green)](https://github.com/ggml-org/llama.cpp)
 [![Goal](https://img.shields.io/badge/goal-40%2B%20token%2Fs-success)](#六档位与速度)
-[![Release](https://img.shields.io/badge/release-0.3.7-orange)](../../releases)
+[![Release](https://img.shields.io/badge/release-0.3.8-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
@@ -34,7 +34,7 @@
 
 ---
 
-> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.7）都写在
+> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.8）都写在
 > [`Releases`](../../releases) 里；本文只讲**当前版本怎么用、为什么这么设计**。
 
 ---
@@ -77,7 +77,7 @@ MoE 每 token 只读少数专家，算术强度低，瓶颈是**内存能把权�
 
 ### 2.2 三条实测规律
 
-1. **线程数按「12 核 / 24 线程」给，不是物理核数**：本项目的 CPU 是推理的一部分（MoE 专家常驻内存由 CPU 算），所以默认 24 线程全给。实测（96K / E=7）：16 线程 47.0、20 线程 45.1、24 线程 45.4、28 线程 45.0、32 线程 43.7 t/s —— SMT 有争用，但 24 线程把 CPU 占用从 15.8 核顶到 23.7 核（系统 81%），decode 仍远高于 40 t/s。**速度与「CPU 尽可能多提供算力」之间，本项目选后者**，要那 3.5% 就把 `GPU_THREADS` 改成 16。
+1. **线程数取物理核数 16，不是逻辑线程数**：本项目的 CPU 是推理的一部分（MoE 专家常驻内存由 CPU 算），但给满 24 条反而更慢。实测（96K / E=8）：**16 线程 47.0**、20 线程 45.1、24 线程 45.4、28 线程 45.0、32 线程 43.7 t/s —— 一过物理核数就掉 3\~4%。原因是 SMT 兄弟共享同一套 AVX-512 执行单元，单条线程完成时间接近翻倍；而 ggml 每个矩阵乘都是 fork-join + 全局 barrier，**最快的必须等最慢的**，那 8 个「双线程核」就成了短板。此前「24 线程把 CPU 顶到 23.7 核」是假象：多出的 8 核在 barrier 上自旋忙等，速度反而低 3.5%。**CPU 占用高 ≠ 有效算力。**
 2. **prefill（读提示）有固定上限**：加线程、加批大小都突破不了（`-ub` 的标定见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)；8 GB 以上改用 2048，见 [`Releases`](../../releases) 的 0.3.5 说明）。
 3. **生成速度取决于「实际填了多少上下文」，不是档位 `-c` 值**：同档位短提示 22 t/s、填满 62K 只有 11 t/s。
 
@@ -136,7 +136,7 @@ Get-CimInstance Win32_PhysicalMemory |
 | 无独显 / 核显 / A·I 卡 | 约 **15.6 t/s** | **32K 起** | 纯 CPU 兜底，永远可用 |
 | **3 GB**（GTX 1060） | **22\~24 t/s** | **64K**（自动加 q8_0 KV） | 标定卡；填满 62K 约 11 t/s |
 | **4 GB** | 约 22 t/s（估） | **64K** | 静态 37 层；96K 起自动关视觉塔换层数 |
-| **8 GB** | **43\~45 t/s**（RTX 2070 实测） | **96K**（可选 64\~96K） | 专家 7 层上显存；prefill 613 t/s、24 线程 23.7 核 |
+| **8 GB** | **43\~47 t/s**（RTX 2070 实测） | **96K**（可选 64\~96K） | 专家 7 层上显存；prefill 613 t/s、16 线程 15.8 核 |
 | **12 GB** | 50\~60 t/s（估） | **128K**（可选 96\~128K） | 专家 12 层（按 8G 外推） |
 | **14 GB** | 55\~65 t/s（估） | **128K** | 专家 14 层（按 8G 外推） |
 | **16 GB** | 70\~80 t/s（估） | **192K**（可选 128\~192K） | 专家 16 层（按 8G 翻倍），余量约 3.5 GB |
@@ -249,7 +249,7 @@ set "MODEL=%ROOT%llama.cpp\models\你的模型.gguf"
 - **档位只决定上限，速度看实际填了多少**：同一台机器 64K 档，填 3 万在 40 层时 15.5 t/s、29 层时 12.8；
   填 6 万约 11.3（每千 token 约 +0.67 µs）。看真实填充量请读日志 `prompt eval time` 行的 token 数。
 - **prefill 与 decode 是两个瓶颈**：prefill 全程是 GPU 在干活（8G/96K 实测 GPU 88\~94%、CPU 只有 2\~4 核）——
-  这不是 CPU 被浪费，而是 `--op-offload` 把 MoE 整块交给了显卡；decode 反过来是 CPU 在干活（24 线程 23.7 核）。
+  这不是 CPU 被浪费，而是 `--op-offload` 把 MoE 整块交给了显卡；decode 反过来是 CPU 在干活（16 线程 15.8 核）。
   2026-10-22 实测过「把 MoE 抢回 CPU」，prefill 阶段 CPU 确实升到 23.9 核，但 PP4K 从 378 掉到 332 t/s，
   所以**默认保持 op-offload**：让两边各干自己快的活，而不是强行让 CPU 满载。
 - **显存被桌面抢走直接掉层数**：桌面占 260 MiB 时 64K 能上 40 层（21.3 t/s），占 644 MiB 只剩 21 层（11 t/s 级）。
