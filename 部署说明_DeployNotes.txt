@@ -1,9 +1,9 @@
 =====================================================================
  llama.cpp 本地部署交付摘要（Windows 原生 / Qwen4-35B-A3B 本地 AI 服务）
- 版本：0.4.0    日期：2026-12-22
+ 版本：0.4.1    日期：2026-12-23
 =====================================================================
 
-0) 当前交付状态（0.4.0）
+0) 当前交付状态（0.4.1）
 ---------------------------------------------------------------------
   当前模型：Qwen4-35B-A3B-heretic-uncensored（qwen4exp 架构：
             30 层 DeltaNet 循环 + 10 层 QSA 稀疏全注意力 + 256 选 8 MoE）
@@ -14,12 +14,13 @@
     - mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf     2,018,664,576 字节（官方回退）
     - mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf    902,822,528 字节（视觉，后续阶段）
 
-  验收数据（32K 档，Ryzen 9 9950X / 64 GB DDR5-6000 / GTX 1060 3 GB）：
-    - 短提示创作 temp0.7：20.1~22.3 t/s
-    - 1476 token 上下文后：20.0~21.1 t/s（PP 197~199 t/s）
-    - 事实问答 greedy：24.5 t/s（草稿接受率 0.92）
-    - 不启用 MTP 纯 CPU 基线：19.5~20.7 t/s
-    - 验收线：32K >= 20 t/s —— 已达成
+  验收数据（0.4.1，档位 3 / 64K，Ryzen 9 9950X / 64 GB DDR5-6000 / GTX 1060 3 GB）：
+    - 短提示创作 temp0.7：20~22 t/s；34K 上下文：PP 153.8 t/s，TG 19.9 t/s
+    - 1.5K 上下文：PP ~200 t/s，TG ~20 t/s；解码 CPU 平均 51%，峰值 65%（16 线程）
+    - 34K 提示首次 prefill：220.8s（0.4.0 为 321s，-31%）
+    - GPU：prefill 阶段利用率 100%，显存 2895/3072 MiB；解码阶段 GPU 空闲（DeltaNet 判负）
+    - 7 个档位全部实测启动通过；5/6/7 档常驻 30.3 / 32.6 / 34.9 GB
+    - 验收线：32K 上下文 >= 20 t/s —— 已达成
 
 1) 目录结构（相对项目根目录）
 ---------------------------------------------------------------------
@@ -53,17 +54,18 @@
 
 3) 运行配置（启动器自动生成，档位 1 示例）
 ---------------------------------------------------------------------
-  -ngl 0 --threads 8 --threads-batch 8 -ub 1536 -fa on --load-mode none
+  -ngl 0 --threads 16 --threads-batch 16 -ub 2048 -fa on --parallel 1 --load-mode none
   环境变量 GGML_OP_OFFLOAD_MIN_BATCH=128
-  可选 MTP：--model-draft mtp-...-Q4_K_M.gguf --spec-type draft-mtp --spec-draft-n-max 1
+  可选 MTP：--model-draft mtp-...-Q4_K_M.gguf --spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-ngl 0
   不加载 mmproj（按 Qwen4 命名路径检测，文件不存在自动跳过）
 
   关键判决（详见 参数阶梯手册_TierManual.md）：
   - Qwen4 的 DeltaNet 层整层上 GPU 仅 3.97 t/s（GPU 利用率 93% 空转）→ 整层卸载判负，
-    自动跳过；GPU 只做 prefill（约 200 t/s）与 MTP 草稿（约 1 GB 显存）。
+    自动跳过；GPU 只做 prefill（约 200 t/s）；MTP 草稿与解码都在 CPU。
   - --op-offload 默认阈值 32 会把解码图约 101 节点派到 CUDA0 读 CUDA_Host 零拷贝内存：
     显存占 1 GB、利用率 26~42%，解码慢 23%（15.1 对 19.7）→ 统一设 MIN_BATCH=128。
-  - 线程 8 优于 16；UB 1536 兼顾 prefill 与草稿显存；MTP n_max=1 最优（2 起收益转负）。
+  - 线程 16（CPU ~50%，满足 8 核 16 线程设计）；草稿放 CPU + UB 2048 + --load-mode none：
+    1.5K 提示 PP 137 -> 205 t/s；--parallel 1 避免并发抢占；MTP n_max=1 最优。
 
 4) 工具链与验证
 ---------------------------------------------------------------------
@@ -76,7 +78,7 @@
   python _维护脚本\verify_package.py  按清单校验当前目录
   python _维护脚本\check_budget.py    档位预算静态遍历（9 卡 × 7 档）
   python _维护脚本\make_manifest.py   重建 分发包清单_PackageManifest.txt
-  python _维护脚本\make_release.py 0.4.0 <outdir>   打不含模型的发行包
+  python _维护脚本\make_release.py 0.4.1 <outdir>   打不含模型的发行包
   环境检查_EnvCheck.bat / 启动大模型_StartModel.bat status|check  运行时体检
 
   本机实际使用过的绝对路径只允许出现在历史归档（_维护脚本\_历史补丁、_旧脚本备份、logs）
@@ -86,7 +88,7 @@
 ---------------------------------------------------------------------
   Q4_K_M（主模型，推荐）：
     https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf?download=true
-  Q3_K_M（24 GB 内存备选）：
+  Q3_K_M（低内存备选，48 GB 总内存起）：
     https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf?download=true
   MTP 加速头（Q8_0 官方回退）：
     https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf?download=true

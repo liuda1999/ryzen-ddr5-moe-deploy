@@ -980,33 +980,31 @@ echo ============================================================
 echo   Qwen4-35B 本地大模型 / Local LLM
 echo   服务未运行 / service stopped
 echo   模型/MODEL    %MODEL_LABEL%
-echo   后端/BACKEND  纯 CPU / CPU-only（AVX-512+VNNI+VBMI）
-echo                 有 N 卡时自动启用显存混合卸载 / GPU offload auto with NVIDIA
+echo   后端/BACKEND  解码纯 CPU / decode on CPU（AVX-512+VNNI+VBMI）
+echo                 有 N 卡时 GPU 仅加速 prefill / GPU prefill-only with NVIDIA
 if defined REC_CTX_HINT echo   显卡/GPU      检测到 %VRH% MiB 显存 / detected
 if defined REC_CTX_HINT echo                 建议档位 %REC_TIER% %REC_TIER_NAME%（%REC_CTX_HINT%） / recommended
 echo.
 echo ------------------------------------------------------------
 echo   请选择配置档位 / Choose a tier
 echo ------------------------------------------------------------
-echo   档位/TIER              上下文/CTX  输出建议/max  IQ3_S 内存  Q4 内存
-echo   1  短任务档/Short task      32K       8192      16G        24G
-echo   2  中档/Medium             48K      12288      16G        24G
-echo   3  标准档/Standard         64K      16384      16G        24G
-echo   4  长文档档/Long doc        96K      24576      17G        25G
-echo   5  超长档/Extended        128K      32768      17G        25G
-echo   6  长上下文档/Big ctx      160K      40960      18G        26G
-echo   7  极限档/Maximum         192K      49152      18G        26G
+echo   档位/TIER              上下文/CTX  输出建议/max  Q3_K_M 内存  Q4_K_M 内存
+echo   1  短任务档/Short task      32K       8192      34G        40G
+echo   2  中档/Medium             48K      12288      34G        40G
+echo   3  标准档/Standard         64K      16384      34G        40G
+echo   4  长文档档/Long doc        96K      24576      35G        41G
+echo   5  超长档/Extended        128K      32768      35G        41G
+echo   6  长上下文档/Big ctx      160K      40960      36G        42G
+echo   7  极限档/Maximum         192K      49152      36G        42G
 echo   0  退出 / Exit
 echo ------------------------------------------------------------
 echo   说明 / NOTE
-echo   配置/SETUP     32K 是最低档（短任务 / 无 N 卡兜底）；内存定上限、显存定速度
-echo                  16G 内存 + 4G 以上显存 → IQ3_S，可到 64K
-echo                  32G 内存（16G*2 双通道）→ Q4_K_M，可到 64K
-echo                  64G 内存 → Q4_K_M 及以上，96K~192K 看显存
-echo                  推荐/recommended：8G→96K  12G/14G→128K  16G 及以上→192K
-echo   速度/SPEED     短对话约 21~24 t/s，填满后随长度缓降 / short chat ~21-24 t/s, drops as ctx fills
-echo                  约每多填 1 千 token 慢 0.7 ms；30K 约 15 t/s，64K 填满约 11 t/s
-echo   线程/THREAD    全部档位均为 16 线程（物理核）/ 16 threads (physical cores) for every tier
+echo   配置/SETUP     档位只决定上下文上限；内存不足会被启动前检查拦截并列出可用档位
+echo                  以上内存为脚本保守预算（含 MTP 加速头 + --load-mode none）；不加加速头各减 2G
+echo                  Q4_K_M（hcq8）建议 64G 总内存；Q3_K_M 建议 48G 起
+echo   速度/SPEED     32K 档短提示约 20~22 t/s；上下文填满后随长度缓降（34K 约 20 t/s）
+echo                  prefill 约 150~200 t/s（有 CUDA 时 GPU 承担，无 N 卡纯 CPU 约 100 t/s）
+echo   线程/THREAD    全部档位均为 16 线程 / 16 threads for every tier（解码 CPU 约 50%）
 echo   空闲/IDLE      无任务 2 小时后释放内存，下次对话自动重载 / frees RAM after 2h idle, reloads on next request
 echo   手册/MANUAL    详见/see 参数阶梯手册_TierManual.md
 echo.
@@ -1316,17 +1314,15 @@ set "MMPROJ_OFF_PS="
 if defined MMPROJ_PS if /i "%MMPROJ_OFFLOAD%"=="host" set "MMPROJ_OFF_PS=' --no-mmproj-offload' +"
 
 REM ------------------------------------------------------------
-REM MTP 投机解码加速（2026-12-22 复测，32K 上下文、8 线程）：
-REM   草稿头 Q4_K_M 约 1.27 GB，关键参数 --spec-draft-n-max 1：
-REM   每步 1 草稿 + 校验 2 token，平均 1.65~1.74 token/步（接受率 0.66~0.74）；
-REM   n_max=2 反而掉到 16~17 t/s（草稿链更深净收益转负）。
-REM   草稿默认放显存（--spec-draft-ngl 未指定时自动上 GPU，约 1 GB），
-REM   在 3 GB 卡上与主模型 prefill 缓冲共存（-ub 1536 时显存不紧张）。
-REM   实测：短提示 22.3 t/s、1.5K 上下文后 20.0 t/s、长提示 PP ~200 t/s。
-REM   加速头文件缺失时 MTP_ARGS 为空，自动按基线速度运行（纯 CPU 19~20 t/s）。
+REM MTP 投机解码加速（2026-12-23 复测，16 线程）：
+REM   草稿头 Q4_K_M 约 1.27 GB，关键参数 --spec-draft-n-max 1；
+REM   n_max=2 收益转负。0.4.1 起草稿固定放 CPU（--spec-draft-ngl 0），
+REM   让出约 0.9 GB 显存给 prefill（配合 -ub 2048 + --load-mode none，PP 137 -> 205 t/s）。
+REM   实测：短提示 20~22 t/s、34K 上下文 19.9 t/s、1.5K PP ~200 t/s。
+REM   加速头文件缺失时 MTP_ARGS 为空，自动按基线速度运行（约 20 t/s）。
 set "MTP_ARGS="
 
-if defined MTP_DRAFT set "MTP_ARGS=--model-draft %MTP_DRAFT% --spec-type draft-mtp --spec-draft-n-max 1"
+if defined MTP_DRAFT set "MTP_ARGS=--model-draft %MTP_DRAFT% --spec-type draft-mtp --spec-draft-n-max 1 %MTP_DRAFT_NGL%"
 
 REM ------------------------------------------------------------
 REM 关键：op_offload 阈值（2026-12-22 排查「显存只分配、没真正加速」的根因）。
@@ -1600,7 +1596,8 @@ exit /b 0
 
 :GMR_HAVE
 
-if "%GPU_ARGS%"=="--n-gpu-layers 0" exit /b 0
+echo %GPU_ARGS% | findstr /c:"--n-gpu-layers 0" >nul
+if not errorlevel 1 exit /b 0
 
 set /a LAUNCH_N+=1
 
@@ -1965,9 +1962,9 @@ echo     1  关闭其它占内存的程序后重试 / close other memory-hungry 
 
 echo     2  在下面标注为「可用」的档位里挑一个更小的 / pick a smaller tier marked 可用/OK below
 
-echo     3  换更小的模型 / use a smaller model：IQ3_S 只有 12.7 GB
-echo        把小体积量化（如 Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf）放进 models 目录即可，脚本会自动改用它 /
-echo        drop IQ3_S into the models folder and the script picks it up automatically
+echo     3  换更小的模型 / use a smaller model：Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf 约 29 GB（可省约 7G 预算）
+echo        把小体积量化放进 models 目录即可，脚本会自动改用它 /
+echo        drop the Q3_K_M file into the models folder and the script picks it up automatically
 
 REM 已并入上一条
 
@@ -2289,7 +2286,7 @@ REM ============================================================
 
 REM  子程序：解析实际要用的模型文件
 
-REM  主力：Qwen4-35B-A3B heretic-uncensored Q4_K_M（文件 33.5 GB，驻留约 22 GB —
+REM  主力：Qwen4-35B-A3B heretic-uncensored Q4_K_M（文件 33.5 GB，--load-mode none 常驻约 25 GB —
 
 REM  20B 参数 n-gram 嵌入表 lazy 按需读盘），次选同源 Q3_K_M（29 GB）。
 
@@ -2304,7 +2301,7 @@ REM  下载失败留下的残留文件把「有模型」的检测骗过去。
 REM ============================================================
 
 :MODEL_DETECT
-REM Qwen4 Q4_K_M 文件 33.5 GB（驻留约 22 GB，32G 内存）；Q3_K_M 29 GB（低内存备选）；
+REM Qwen4 Q4_K_M 文件 33.5 GB（常驻约 25 GB，脚本预算 40~42 GB 总内存）；Q3_K_M 29 GB（预算 34~36 GB）；
 REM 旧版 Qwen3.6-UD-Q4_K_M 20.6 GB 仅作回滚兼容。
 REM 优先 -hcq8 版：BF16/F32 张量（hc 超连接/路由/indexer）转 Q8_0 的本地优化版，
 REM 每 token 少读约 400 MB（+8% 速度），质量几乎无损（见 _维护脚本/requant_hc_q8.py）。
@@ -2361,7 +2358,7 @@ exit /b 0
 REM 体积已由 MD_TRY 算好（MODEL_GB），这里不再调外部程序，也不重复换算。
 if not defined MODEL_GB set "MODEL_GB=?"
 :SMS_OUT
-echo         大小/Size %MODEL_GB% GB（Q4_K_M 完整约 36 GB，驻留约 22 GB / full ~36 GB, ~22 GB resident，明显偏小说明文件损坏 / much smaller means corrupt）
+echo         大小/Size %MODEL_GB% GB（Q4_K_M 完整约 36 GB，--load-mode none 常驻约 25 GB / full ~36 GB, ~25 GB resident，明显偏小说明文件损坏 / much smaller means corrupt）
 exit /b 0
 
 
@@ -2380,6 +2377,12 @@ if defined MODEL_VALID (
 )
 
 if "%QUIET%"=="1" (
+
+  echo [信息/INFO] 静默模式：未找到模型，跳过下载引导 / no model, download guide skipped in quiet mode
+
+  echo            来源/SOURCE  https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF
+
+  echo            或手动下载/see  llama.cpp\models\下载模型.md，或去掉 quiet 重新运行以进入交互下载菜单
 
   set "MODEL_GATE_DONE=1"
 
@@ -2439,9 +2442,9 @@ echo.
 
 echo ------------------------------------------------------------
 
-echo   1   Q3_K_M    ~29.05 GB    低内存设备首选 / best for smaller RAM（24 GB 内存可用 / works on 24 GB RAM）
+echo   1   Q3_K_M    ~29.05 GB    低内存备选 / smaller RAM（脚本预算约 34~36 GB 总内存 / ~34 GB total budget）
 
-echo   2   Q4_K_M    ~33.54 GB    推荐 / recommended（驻留约 22 GB / ~22 GB resident，质量更好 / better quality）
+echo   2   Q4_K_M    ~33.54 GB    推荐 / recommended（常驻约 25 GB；脚本预算 40~42 GB 总内存 / ~25 GB resident, ~40 GB budget）
 
 echo   3   MTP 加速头 ~1.88 GB    可选 / optional（投机解码提速：创作 +16~20%%、事实型 +36%% / MTP draft head）
 
@@ -2555,6 +2558,8 @@ echo.
 
 echo   即将下载 / About to download   %DL_NAME%（约/~%DL_SIZE% GB）
 
+echo   链接/URL     https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/%DL_NAME%?download=true
+
 echo   保存到 / Save to     %MODEL_DIR%\%DL_NAME%
 
 if "%MDL_FREE_GB%"=="?" (
@@ -2569,7 +2574,7 @@ if "%MDL_FREE_GB%"=="?" (
 
     echo   [失败/FAIL] %MDL%: 盘仅剩/only %MDL_FREE_GB% GB left，装不下约/cannot fit ~%DL_SIZE% GB 的模型/model
 
-    echo          （需要约/needs ~%DL_NEED_GB% GB）。可改选/pick 1（IQ3_S）或清理磁盘后重试 / or free up disk space and retry.
+    echo          （需要约/needs ~%DL_NEED_GB% GB）。可改选/pick 1（Q3_K_M）或清理磁盘后重试 / or free up disk space and retry.
 
     echo.
 
@@ -3340,18 +3345,27 @@ set "GPU_ARGS=--n-gpu-layers 0"
 
 set "GPU_STRATEGY=纯 CPU"
 
-REM Qwen4 纯 CPU 调优（2026-12-22 复测，含 op_offload 修正后）：
-REM   - 线程 8 优于 16（图节点多、小算子同步屏障开销大：8 线程 20.6 对 16 线程 18.2 t/s）
-REM   - UB 1536：与 MTP 草稿（默认上 GPU ~1 GB）共存时显存最平衡
-REM     （长提示 PP 199 / TG 20.1；UB 2048 会让 prefill 显存吃紧，PP 掉到 93）
-REM   - 纯 CPU 无 MTP 时 UB 2048 也可（PP 212 / TG 19.5~20.7），统一定为 1536
+REM Qwen4 调优（2026-12-22 复测，32 线程 CPU / 3 GB GPU）：
+REM   - 线程 16（8 核 16 线程设计）：CPU 约 48%（8 线程只有 25%），TG 20.0 vs 20.6，
+REM     差约 3%；PP 反而略快（211 vs 204）。8 线程只用于极端省 CPU 场景，不再作默认。
+REM   - 草稿放 CPU（--spec-draft-ngl 0）+ UB 2048：草稿不再占 ~0.9 GB 显存，
+REM     prefill 计算缓冲可用满；1.5K 提示 PP 137 -> 167 t/s（+22%），TG 持平。
+REM   - --load-mode none：避免 mmap 惰性缺页，首次大提示 PP 167 -> 205 t/s（+23%）；
+REM     代价是启动多约 3 秒、常驻内存约 25 GB（脚本总内存预算 40~42 GB，建议 64 GB）。
+REM   - --parallel 1：默认 4 槽位会让并发请求互相抢占（实测第二请求被拖到 1.7 t/s），
+REM     单用户应排队；槽位数 1 后 KV 不再 4 份分摊，行为确定。
+REM   - 综合：34K 首次提示 PP 106.9 -> 155.1 t/s（321s -> 约 222s）。
 REM 放在所有 GPU 分支之前，保证 auto/off/无 N 卡三条路都生效；manual 除外。
 REM 上面 3~6 GB 带「UB 保持 1024」的结论只适用于 Qwen3.6 混合卸载。
 echo %MODEL% | findstr /i "Qwen4" >nul
 
-if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" set "UB=1536"
-
-if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" set "THREADS=8"
+if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" (
+  set "UB=2048"
+  set "THREADS=16"
+  REM 这些必须放在 GPU_AVAILABLE 检查之前：无 N 卡 / 无 CUDA 的纯 CPU 机器也要生效
+  set "GPU_ARGS=--n-gpu-layers 0 --parallel 1 --load-mode none"
+  set "MTP_DRAFT_NGL=--spec-draft-ngl 0"
+)
 
 if /i "%GPU_MODE%"=="off" (
 
@@ -3391,7 +3405,9 @@ echo %MODEL% | findstr /i "Qwen4" >nul
 
 if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" (
 
-  set "GPU_STRATEGY=纯 CPU（Qwen4 的 DeltaNet 层上 GPU 实测负优化：3.97 t/s，纯 CPU 基线 20+ t/s，已自动跳过）"
+  REM GPU 只用于 prefill（op_offload），解码与 MTP 草稿都在 CPU（参数已在前面统一设置）
+
+  set "GPU_STRATEGY=纯 CPU 解码 + GPU prefill（整层上 GPU 实测负优化：3.97 t/s，已自动跳过）"
 
   set "BGA_USED_CAP=0"
 
@@ -4082,13 +4098,31 @@ if /i "%GPU_REQ%"=="off" exit /b 0
 
 if not defined GPU_ARGS goto :SGA_NONE
 
-if /i "%GPU_ARGS%"=="--n-gpu-layers 0" goto :SGA_NONE
+echo %GPU_ARGS% | findstr /c:"--n-gpu-layers 0" >nul
+if not errorlevel 1 goto :SGA_NONE
 
 echo   GPU 参数/ARGS       %GPU_ARGS%
 
 exit /b 0
 
 :SGA_NONE
+
+REM Qwen4 的 -ngl 0 不是「GPU 完全没用」：启动器固定设 GGML_OP_OFFLOAD_MIN_BATCH=128，
+REM prefill 走 GPU，解码与 MTP 草稿都在 CPU。有 CUDA 后端且探测到显卡时如实说明。
+
+if /i "%GPU_REQ%"=="off" goto :SGA_NONE_PRINT
+
+echo %GPU_ARGS% | findstr /c:"--n-gpu-layers 0" >nul
+if errorlevel 1 goto :SGA_NONE_PRINT
+
+call :GPU_PROBE
+
+if "%GPU_AVAILABLE%"=="1" (
+ echo   GPU 角色/ROLE     仅 prefill（解码与 MTP 草稿在 CPU）/ prefill only, decode + MTP draft on CPU
+ exit /b 0
+)
+
+:SGA_NONE_PRINT
 
 echo   GPU 未生效，本次为纯 CPU 运行 / GPU not active, running CPU-only（原因见 环境检查_EnvCheck.bat 第 11 项 / see item 11）
 
@@ -4398,7 +4432,7 @@ if defined LAN_IP (
 
 call :CHK_NEXT
 
-echo [10/10] 显卡 / GPU（NVIDIA 独显混合卸载 / hybrid offload）
+echo [10/10] 显卡 / GPU（NVIDIA 独显 / 可选：仅加速 prefill）
 
 REM 这一项只报「能不能用」，永远不设 [失败] —— GPU 不可用时服务照样能
 
@@ -4434,7 +4468,7 @@ if "%GPU_AVAILABLE%"=="1" (
 
   echo         正常/OK    %GPU_NAME%
 
-  echo                 显存/VRAM %GPU_TOTAL_MIB% MiB 总/total / %GPU_FREE_MIB% MiB 空闲/free，本次将启用 GPU 混合卸载 / hybrid offload will be enabled
+  echo                 显存/VRAM %GPU_TOTAL_MIB% MiB 总/total / %GPU_FREE_MIB% MiB 空闲/free（GPU 角色见下方策略 / role per strategy below）
 
 ) else (
 
