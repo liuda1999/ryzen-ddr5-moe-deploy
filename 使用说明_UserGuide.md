@@ -1,12 +1,12 @@
-# 本地大模型服务 —— 使用说明（Qwen4-35B-A3B，0.4.0）
+# 本地大模型服务 —— 使用说明（Qwen4-35B-A3B，0.4.1）
 
 > 面向使用者：如何安装、启动、调用与排查。调优数据与原理见
 > [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)，模型获取见
 > [`llama.cpp/models/下载模型.md`](llama.cpp/models/下载模型.md)。
 
-> **当前验收基线（32K 上下文，Ryzen 9 9950X + 64 GB DDR5-6000 + GTX 1060 3 GB）**：
-> 生成 **20\~24 t/s**（短提示 20\~22、1.5K 上下文后 21、事实问答 24.5），
-> prefill（读提示）约 **197 t/s**；不装显卡/CUDA 时纯 CPU 生成 19.5\~20.7 t/s。
+> **当前验收基线（32K/64K 档，Ryzen 9 9950X + 64 GB DDR5-6000 + GTX 1060 3 GB）**：
+> 生成 **19.9\~22 t/s**（短提示 20\~22、34K 上下文 19.9），prefill 1.5K 提示约 **200 t/s**、
+> 34K 提示 **153.8 t/s**；CPU 16 线程约 50%；不装显卡/CUDA 时解码仍约 20 t/s。
 
 ---
 
@@ -17,7 +17,8 @@
 再运行一次脚本即可关闭服务并释放内存。
 
 当前主力模型是 **Qwen4-35B-A3B**（社区 heretic + uncensored 量化版，文件 33.54 GB，
-驻留内存约 22 GB）。MoE 每 token 只激活 8/256 个专家，所以 32 GB 内存即可运行。
+`--load-mode none` 下常驻内存约 25 GB）。MoE 每 token 只激活 8/256 个专家；
+启动器按 40\~42 GB 保守预算做内存检查，建议 **64 GB** 内存。
 
 ---
 
@@ -27,9 +28,9 @@
 |---|---|
 | 系统 | Windows 10 / 11 x64 |
 | CPU | 支持 AVX-512 的 x86-64（Zen 5 标定；包内 9 个 CPU 变体自动择优） |
-| 内存 | **32 GB 推荐**（Q4_K_M）；**24 GB** 选 Q3_K_M（驻留约 17.5 GB） |
+| 内存 | **64 GB 推荐**（Q4_K_M；脚本保守预算 40\~42 GB，32 GB 会被拦截）；Q3_K_M 48 GB 起（预算 34\~36 GB） |
 | 磁盘 | 约 36 GB（Q4_K_M 33.54 + MTP 头 1.27 + 程序） |
-| 显卡 | **可选**：NVIDIA 独显 + CUDA 12.x 运行库 + `ggml-cuda.dll`（prefill 加速与草稿；不装也能纯 CPU 20 t/s） |
+| 显卡 | **可选**：NVIDIA 独显 + CUDA 12.x 运行库 + `ggml-cuda.dll`（仅 prefill 加速；不装也能纯 CPU 解码约 20 t/s） |
 | 运行时 | 无需安装：VC++ 运行库随包附带，PowerShell / curl 为系统自带 |
 
 **EXPO 建议开启**：DDR5 默认 4800 → 开启 EXPO 6000 约 +25% 带宽，带宽瓶颈的解码阶段近乎线性受益。
@@ -57,8 +58,8 @@
 | `ggml-cuda.dll` | 放入 `llama.cpp\build-zen5\bin\`；必须与内核 API 版本一致（当前 API 3），否则自动退回纯 CPU |
 
 `环境检查_EnvCheck.bat` 第 11 项「GPU 支持自检」会逐条提示缺什么。
-**不装 CUDA 不影响使用**：启动脚本自动纯 CPU，生成仍约 20 t/s（prefill 约 129 t/s）。
-GPU 在 Qwen4 上只承担两件事：**prefill（批处理）与 MTP 草稿**；解码始终在 CPU。
+**不装 CUDA 不影响使用**：启动脚本自动退回 CPU prefill，解码仍约 20 t/s。
+GPU 在 Qwen4 上只承担 **prefill（批处理）**；解码与 MTP 草稿都在 CPU（16 线程）。
 
 ---
 
@@ -109,10 +110,12 @@ GPU 在 Qwen4 上只承担两件事：**prefill（批处理）与 MTP 草稿**�
 - **MTP 投机加速**：模型目录放入 `mtp-Qwen4-...-Q4_K_M.gguf`（1.27 GB，优先）或
   `mtp-Qwen4-...-Q8_0.gguf`（1.88 GB，回退）即自动启用（`--spec-draft-n-max 1`），
   32K 短提示约 22 t/s；缺失时回落纯 CPU 约 20 t/s。
-- **GPU 的定位**：启动器设置 `GGML_OP_OFFLOAD_MIN_BATCH=128` —— prefill（批 ≥128）走 GPU，
+- **GPU 的定位**：启动器设置 `GGML_OP_OFFLOAD_MIN_BATCH=128` —— prefill 走 GPU，
   decode 留 CPU（若不设，默认阈值 32 会让解码误入 CUDA 零拷贝路径、显存占 1 GB 反而慢 23%）。
-  整层 GPU 卸载对 Qwen4 实测负优化（3.9 t/s），脚本已自动跳过；`GPU_MODE=manual` 可强制，不推荐。
-- **线程与批量**：Qwen4 自动选 8 线程、`-ub 1536`（比 16 线程更快，且与草稿显存共存最稳）。
+  草稿默认放 CPU（`--spec-draft-ngl 0`）以让出显存；整层 GPU 卸载对 Qwen4 实测负优化
+  （3.9 t/s），脚本已自动跳过；`GPU_MODE=manual` 可强制，不推荐。
+- **线程与批量**：Qwen4 自动选 **16 线程**（解码 CPU 约 50%）、`-ub 2048`、`--parallel 1`、
+  `--load-mode none`（避免首次大提示缺页；启动多约 3 秒、常驻约 25 GB）。
 - **视觉投影**：当前阶段先跑文本；放入 `models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf`
   才会启用（会让纯文本 prefill 慢约 12%）。
 
@@ -169,11 +172,11 @@ curl -H "Authorization: Bearer <你的密钥>" ^
 
 | 现象 | 原因与处理 |
 |---|---|
-| 首次回答慢 | 客户端可能注入了上万 token 的系统提示；看日志 `prompt eval time` / `n_tokens`。GPU 正常时 PP 约 197 t/s，无 CUDA 时约 129 t/s |
-| 启动失败提示 GPU 相关 | 多半是 `ggml-cuda.dll` 与内核 API 版本不匹配或缺 CUDA 运行库；脚本会自动退回纯 CPU，也可 `--device none` / 删掉 `ggml-cuda.dll` 强制纯 CPU |
-| 显存被占但速度没变快 | 正常：Qwen4 解码在 CPU；显存用于 prefill 缓冲与 MTP 草稿。若见到 1 GB 计算缓冲 + 利用率 20\~40% 且速度反而慢，是未设置 `GGML_OP_OFFLOAD_MIN_BATCH=128`（新版启动器已内置） |
-| 加速头缺失提示 | 可选组件：不装 MTP 头时纯 CPU 仍有 19.5\~20.7 t/s |
-| 速度远低于 20 t/s | 确认内存双通道 + EXPO 6000 已开；确认模型为 `-hcq8` 或 Q4_K_M；确认线程为 8、`-ub` 1536；CPU 是否被其它程序占用；`diag_speed.py` 可一键诊断 |
+| 首次回答慢 | 客户端可能注入了上万 token 的系统提示（实测 34K token）；看日志 `prompt eval time` / `n_tokens`。GPU prefill 约 154\~200 t/s，34K 首次约 3.7 分钟；输入超过 32K 请用 64K 档（档位 3） |
+| 启动失败提示 GPU 相关 | 多半是 `ggml-cuda.dll` 与内核 API 版本不匹配或缺 CUDA 运行库；脚本会自动退回 CPU prefill，也可 `--device none` / 删掉 `ggml-cuda.dll` 强制纯 CPU |
+| 显存被占但速度没变快 | 正常：Qwen4 解码在 CPU；显存用于 prefill 缓冲。若见到 1 GB 计算缓冲 + 利用率 20\~40% 且速度反而慢，是未设置 `GGML_OP_OFFLOAD_MIN_BATCH=128`（新版启动器已内置） |
+| 加速头缺失提示 | 可选组件：不装 MTP 头时仍有约 20 t/s |
+| 速度远低于 20 t/s | 确认内存双通道 + EXPO 6000 已开；确认模型为 `-hcq8` 或 Q4_K_M；确认线程为 16、`-ub` 2048；CPU 是否被其它程序占用；`diag_speed.py` 可一键诊断 |
 | 模型下载中断 | 重跑启动脚本会自动断点续传（`.part` 保留）；也可按 `下载模型.md` 手动下载 |
 | 中文乱码 / 脚本异常 | 不要用记事本改 `.bat`；用 `_维护脚本` 中的生成器重新生成 |
 | 局域网连不上 | 需管理员运行 `开放局域网端口_OpenLanPort.bat`、请求头带密钥、确认脚本 `HOST=0.0.0.0` |
