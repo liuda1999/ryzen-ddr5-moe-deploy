@@ -359,6 +359,19 @@ set "GPU_VRAM_BAND_T3B=15000" REM 低于它算 14G 带（14336）
 
 set "GPU_VRAM_BAND_FULL=20000" REM 低于它算 16G 带（16384）；达到或超过则保持旧行为（专家不设上限）
 
+REM Qwen4（qwen4exp）混合卸载专用标定（2026-12-23，用 qwen4_layer_stats.py 对
+REM hcq8 权重逐张量实测，与 Qwen3.6 的通用值分开）：
+REM   每层非专家平均 31.2 MiB / 最大 47.0 MiB（blk.1）；单层专家最大 498 MiB，
+REM   与通用 GPU_EXPERT_LAYER_MIB=500 一致，不另设；ngl>0 时必上 GPU 的非层
+REM   权重只有 output 398 + output_hc 约 4 ≈ 410 MiB —— token_embd 与 13.4 GiB
+REM   的 per_layer_token_embd 属 LAYER_INPUT，恒在 CPU（llama-model.cpp dev_input
+REM   注释），不上 GPU。3GB 卡当年 ngl=40 塌到 3.97 t/s 的直接原因是「40 层权重
+REM   + output + KV + 计算缓冲 ≈ 3.3 GiB 超过 3 GiB 标称」的贴顶分页，不是
+REM   DeltaNet 本身；8 GB 起预算宽裕（8G 卡 32K 档实际用量约 6 GiB），才放开混合卸载。
+set "GPU_QWEN4_MIN_VRAM=8000"  REM Qwen4 混合卸载最低显存门槛（MiB）：8GB 带起自动启用；以下保持纯 CPU 解码 + GPU prefill
+set "GPU_QWEN4_LAYER_MIB=48"   REM Qwen4 每层非专家权重预算（MiB）：实测最大 47.0 上取整，防越界分页
+set "GPU_QWEN4_NONLAYER_MIB=410" REM Qwen4 ngl>0 时必上 GPU 的非层权重（MiB）：output 398 + output_hc 4 + 对齐余量
+
 set "GPU_EXPERT_CAP_T1=8"     REM 专家层上限：8G 及以下放到 8 层（2026-10-22 在 RTX 2070 8GB 实测：96K 档在 512 MiB 余量底线下自动落到 7 层，decode 47.3 t/s；E=8 是 47.0，差在噪声内，但余量少 450 MiB）
 
 set "GPU_EXPERT_CAP_T2=12"    REM 12G 带（12288）：按 8G 实测的 8 层抬 45~50% → 12 层
@@ -3389,31 +3402,57 @@ exit /b 0
 
 :BGA_HAVE
 
-REM ---- Qwen4（qwen4exp DeltaNet 混合架构）GPU 判负（2026-12-22 实测）----
+REM 非层固定权重（ngl>0 时必上 GPU 的 output/output_hc 等）：默认 0，Qwen4 混合分支覆盖。
 
-REM Qwen4 的 25 个 DeltaNet 循环层卸到 GPU 后，每 token 触发海量微内核串行调度。
+set "GPU_NONLAYER_MIB=0"
 
-REM 实测（GTX 1060 3GB / 16 线程）：ngl=0 纯 CPU TG 12.4 t/s；ngl=40 --cpu-moe
+REM ---- Qwen4（qwen4exp DeltaNet 混合架构）GPU 策略：按显存门槛分路（2026-12-23 修订）----
 
-REM 仅 3.0 t/s（-76%）；ngl=34 全卸塌方到 4.2。下方 auto 的「卸层提速」策略
+REM 2026-12-22 在 GTX 1060 3GB 上实测 ngl=40 --cpu-moe 仅 3.97 t/s（同测试 32 线程
 
-REM 只对全注意力模型成立（Qwen3.6：ngl=40 20.5 > ngl=0 13.8），对 Qwen4 全面反向。
+REM 口径 3.0 t/s），当时判为「DeltaNet 上 GPU 全面反向」。2026-12-23 对 hcq8 权重
 
-REM 因此 Qwen4 一律纯 CPU（GPU_MODE=manual 强制除外）；MTP 投机加速不受影响。
+REM 逐张量复算：40 层非专家 1246 MiB + output 410 MiB + KV(q8,32K) 327 MiB +
+
+REM 计算缓冲 620 MiB ≈ 3.3 GiB，超过这块卡 ~2760 MiB 的实测安全线（见
+
+REM GPU_BAND_SMALL 注释）—— 塌方直接原因是贴顶分页；13.4 GiB 的
+
+REM per_layer_token_embd 属 LAYER_INPUT 恒在 CPU，不构成额外压力。据此改为按显存分路：
+
+REM   显存 < GPU_QWEN4_MIN_VRAM（8GB）：保持纯 CPU 解码 + GPU prefill（判负区间）；
+
+REM   显存 ≥ 门槛：走下方 auto 混合卸载路线，预算标定换用 Qwen4 专用值
+
+REM   （GPU_QWEN4_LAYER_MIB / GPU_QWEN4_NONLAYER_MIB），MTP 草稿仍在 CPU。
 
 echo %MODEL% | findstr /i "Qwen4" >nul
 
-if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" (
+if errorlevel 1 goto :BGA_Q4_DONE
 
-  REM GPU 只用于 prefill（op_offload），解码与 MTP 草稿都在 CPU（参数已在前面统一设置）
+if /i "%GPU_MODE%"=="manual" goto :BGA_Q4_DONE
 
-  set "GPU_STRATEGY=纯 CPU 解码 + GPU prefill（整层上 GPU 实测负优化：3.97 t/s，已自动跳过）"
+if %GPU_TOTAL_MIB% GEQ %GPU_QWEN4_MIN_VRAM% goto :BGA_Q4_HYBRID
 
-  set "BGA_USED_CAP=0"
+REM GPU 只用于 prefill（op_offload），解码与 MTP 草稿都在 CPU（参数已在前面统一设置）
 
-  exit /b 0
+set "GPU_STRATEGY=纯 CPU 解码 + GPU prefill（显存 %GPU_TOTAL_MIB% MiB 不足 %GPU_QWEN4_MIN_VRAM% MiB 门槛，混合卸载实测负优化已跳过；8GB 及以上自动启用）"
 
-)
+set "BGA_USED_CAP=0"
+
+exit /b 0
+
+:BGA_Q4_HYBRID
+
+REM Qwen4 混合卸载的专用标定（见顶部常量注释）：每层预算 48 MiB、非层固定 410 MiB。
+
+REM 专家单层沿用通用 500（Qwen4 实测最大 498），KV 系数公式沿用（见 :BGA_CALC 注释）。
+
+set "GPU_LAYER_MIB=%GPU_QWEN4_LAYER_MIB%"
+
+set "GPU_NONLAYER_MIB=%GPU_QWEN4_NONLAYER_MIB%"
+
+:BGA_Q4_DONE
 
 REM 记住档位线程数：显存不足自愈若一路退回纯 CPU，要把它恢复回来
 
@@ -3667,9 +3706,9 @@ set "BGA_MMPROJ_TXT=%BGA_MMPROJ%"
 
 if /i "%MMPROJ_OFFLOAD%"=="host" if not "%BGA_MMPROJ_AUTOOFF%"=="1" set "BGA_MMPROJ_TXT=0（系统内存/host）"
 
-set "GPU_BUDGET=显存 %GPU_TOTAL_MIB% MiB - 其它程序 %GPU_OTHER_MIB% - 计算/上下文 %GPU_FIXED_MIB% - 视觉塔 %BGA_MMPROJ_TXT% - KV（%BGA_KVNAME%）%BGA_KVUSED% - 安全垫 %GPU_SAFETY_MIB% → 可给权重 %BGA_AVAIL% MiB（÷%GPU_LAYER_MIB% = %BGA_N% 层），专家层上限 %BGA_ECAP%，最终余量 %BGA_SLACK% MiB"
+set "GPU_BUDGET=显存 %GPU_TOTAL_MIB% MiB - 其它程序 %GPU_OTHER_MIB% - 计算/上下文 %GPU_FIXED_MIB% - 非层权重 %GPU_NONLAYER_MIB% - 视觉塔 %BGA_MMPROJ_TXT% - KV（%BGA_KVNAME%）%BGA_KVUSED% - 安全垫 %GPU_SAFETY_MIB% → 可给权重 %BGA_AVAIL% MiB（÷%GPU_LAYER_MIB% = %BGA_N% 层），专家层上限 %BGA_ECAP%，最终余量 %BGA_SLACK% MiB"
 
-set "GPU_BUDGET_EN=VRAM %GPU_TOTAL_MIB% - other apps %GPU_OTHER_MIB% - compute/ctx %GPU_FIXED_MIB% - mmproj %BGA_MMPROJ% - KV（%BGA_KVNAME%）%BGA_KVUSED% - headroom %GPU_SAFETY_MIB% → weights %BGA_AVAIL% MiB = %BGA_N% layers / expert cap %BGA_ECAP% / slack %BGA_SLACK% MiB"
+set "GPU_BUDGET_EN=VRAM %GPU_TOTAL_MIB% - other apps %GPU_OTHER_MIB% - compute/ctx %GPU_FIXED_MIB% - non-layer %GPU_NONLAYER_MIB% - mmproj %BGA_MMPROJ% - KV（%BGA_KVNAME%）%BGA_KVUSED% - headroom %GPU_SAFETY_MIB% → weights %BGA_AVAIL% MiB = %BGA_N% layers / expert cap %BGA_ECAP% / slack %BGA_SLACK% MiB"
 
 set "GPU_STRATEGY=非专家权重上显存（%BGA_N%/%GPU_NLAYER% 层），专家上显存 %BGA_EXPERT_GPU% 层（本显存档上限 %BGA_ECAP%）+ 留内存 %BGA_NCMOE% 层，单并发槽，KV %BGA_KVNAME%"
 
@@ -3726,7 +3765,7 @@ set "BGA_KVQ="
 
 set "BGA_KVNAME=f16"
 
-set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVF16% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVF16% - %GPU_SAFETY_MIB%
 
 set /a BGA_N=%BGA_AVAIL% / %GPU_LAYER_MIB%
 
@@ -3747,7 +3786,7 @@ exit /b 0
 :BGA_CALC_FORCE_Q8
 
 REM 强制 q8_0 支路：KV 按 CTX/100 计。算出层数后立刻封顶（理由同上）。
-set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
 
 set /a BGA_N=%BGA_AVAIL% / %GPU_LAYER_MIB%
 
@@ -3767,7 +3806,7 @@ REM 还没到层数上限 —— 再算一遍 q8_0（KV 减半）。小显存卡
 
 REM 而代价只有约 0.7% 速度，所以只要多出 2 层以上就换 q8_0；只多 1 层不值得降 KV 精度。
 
-set /a BGA_AVAIL2=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL2=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
 
 set /a BGA_N2=%BGA_AVAIL2% / %GPU_LAYER_MIB%
 

@@ -2,9 +2,9 @@
 """打包「不含模型」的免安装发行包，供 GitHub Releases 附件使用。
 
 用法：
-    python make_release.py                 # 版本号取 0.4.1
-    python make_release.py 0.4.1           # 指定版本号
-    python make_release.py 0.4.1 <outdir>  # 指定输出目录
+    python make_release.py                 # 版本号取 0.4.2
+    python make_release.py 0.4.2           # 指定版本号
+    python make_release.py 0.4.2 <outdir>  # 指定输出目录
 
 输出：
     <输出目录>\\ryzen-ddr5-moe-deploy-<版本>-no-model.zip
@@ -121,7 +121,7 @@ def collect_maint():
 
 
 def main():
-    version = sys.argv[1] if len(sys.argv) > 1 else "0.4.1"
+    version = sys.argv[1] if len(sys.argv) > 1 else "0.4.2"
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(ROOT), "llm-cpp-release")
 
     name = "ryzen-ddr5-moe-deploy-%s-no-model.zip" % version

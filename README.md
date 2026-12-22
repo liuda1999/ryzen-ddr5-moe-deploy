@@ -8,9 +8,9 @@
 > **双击即用**的 Windows 本地推理套件：自动检测/下载模型、启动预热、密钥鉴权、局域网访问、
 > 硬件自适应。不租云、不买专业卡、数据不出本机。
 >
-> **当前基线（0.4.1，32K 档，Ryzen 9 9950X + 64 GB DDR5-6000 + GTX 1060 3 GB）**：
+> **当前基线（0.4.2，32K 档，Ryzen 9 9950X + 64 GB DDR5-6000 + GTX 1060 3 GB）**：
 > **短提示 20\~22 t/s、1.5K 上下文后约 20 t/s、34K 上下文 19.9 t/s；prefill 1.5K 提示约 200 t/s、34K 约 154 t/s**。
-> 架构要点：**解码（decode）走纯 CPU（16 线程）；GPU 只做 prefill**；MTP 草稿在 CPU；投机解码可选叠加。
+> 架构要点：**解码（decode）在本机 3GB 卡上走纯 CPU（16 线程），GPU 做 prefill；显存 ≥ 8GB 的设备解码自动启用混合卸载**；MTP 草稿在 CPU；投机解码可选叠加。
 > 全部实测数据见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)。
 
 > **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型。**
@@ -20,14 +20,14 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue)](#三运行环境要求)
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与调优结论)
 [![Goal](https://img.shields.io/badge/goal-20%2B%20token%2Fs%20%40%2032K-success)](#六档位速查)
-[![Release](https://img.shields.io/badge/release-0.4.1-orange)](../../releases)
+[![Release](https://img.shields.io/badge/release-0.4.2-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
 > **未经作者书面授权，不得用于任何商业用途**。详见 [`LICENSE`](LICENSE)。
 > **Commercial use requires prior written permission from the author.**
 
-> **版本变更 / Release notes**：各版本改动（0.1.0 → 0.4.1）见
+> **版本变更 / Release notes**：各版本改动（0.1.0 → 0.4.2）见
 > [`_维护脚本/releases/`](_维护脚本/releases/) 与 GitHub Releases；本文只讲**当前版本怎么用、为什么这么设计**。
 
 ---
@@ -82,9 +82,14 @@ MoE 每 token 只读少数专家，瓶颈是**内存能把权重喂多快**：
    派到 CUDA0 读主机内存 —— 显存占 1 GB 计算缓冲、GPU 利用率 26\~42%，解码反而慢 23%
    （15.1 对 19.7 t/s）。启动器统一设 **`GGML_OP_OFFLOAD_MIN_BATCH=128`**：
    **prefill 真走 GPU**（PP 约 200 t/s），**decode 全留 CPU**。
-3. **整层 GPU 卸载对 Qwen4 判负**：25/30 个 DeltaNet 循环层上 GPU 后每 token 触发海量微内核
-   串行调度 —— `ngl=40 --cpu-moe` 仅 **3.97 t/s**（GPU 利用率 93% 但纯空转）。
-   启动脚本对 Qwen4 自动跳过整层卸载（`GPU_MODE=manual` 可强制）。
+3. **混合卸载按显存门槛自动分路（0.4.2 起，8GB+ 显存自动启用）**：GTX 1060 3GB 上
+   `ngl=40 --cpu-moe` 仅 3.97 t/s；2026-12-23 对权重逐张量复算确认，塌方主因是
+   「40 层权重 1246 MiB + output 410 MiB + KV + 计算缓冲 ≈ 3.3 GiB」超过 3 GiB 标称显存的
+   贴顶分页（13.4 GiB 的 `per_layer_token_embd` n-gram 嵌入表属 LAYER_INPUT，恒在 CPU，
+   不上 GPU）。启动脚本据此改为按显存分路：**显存 < 8GB** 保持纯 CPU 解码 + GPU prefill
+   （判负区间）；**显存 ≥ 8GB 自动走混合卸载**（`ngl=40 --n-cpu-moe K`，K 按显存余量自动算，
+   32GB 卡专家可全上），每层预算用 Qwen4 实测标定（非专家最大 47 MiB/层 + 非层固定 410 MiB）。
+   `GPU_MODE=manual` 仍可强制指定。
 4. **本地 `-hcq8` 模型**：GGUF 量化器遗留的 BF16/F32 张量（hc 超连接 4 件套 ×40 层约 676 MB、
    路由器 84 MB、indexer 26 MB 等）原本每 token 必读约 800 MB；原地转 Q8_0 后每 token
    少读约 400 MB（+7\~8%），文件还小 400 MB。生成脚本：`_维护脚本/requant_hc_q8.py`。

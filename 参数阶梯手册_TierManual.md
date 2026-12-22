@@ -1,4 +1,4 @@
-# 参数阶梯手册（0.4.1 · Qwen4-35B-A3B）
+# 参数阶梯手册（0.4.2 · Qwen4-35B-A3B）
 
 > 面向调优者与维护者：当前 **Qwen4-35B-A3B** 版本的配置、实测数据、内存预算、调优判决与踩坑记录。
 > 本文只涵盖 Qwen4；Qwen3.6 相关配置与数据请查看之前版本（v0.4.0 及更早 Releases / `_维护脚本/releases/`）。
@@ -64,7 +64,7 @@ Q4_K_M 文件 33.5 GB、实际常驻约 25 GB（20B 参数 n-gram 表仍懒加�
 
 ## 3. Qwen4 调优判决与实测记录（2026-12-22）
 
-### 3.1 GPU 的正确用法：整层卸载判负，只做 prefill
+### 3.1 GPU 的用法：3GB 判负只做 prefill，8GB+ 自动混合卸载（0.4.2 修订）
 
 | 配置（32K，8 线程，hcq8 模型） | PP（t/s） | TG（t/s） | GPU 利用率 / 显存 | 结论 |
 |---|---|---|---|---|
@@ -73,12 +73,34 @@ Q4_K_M 文件 33.5 GB、实际常驻约 25 GB（20B 参数 n-gram 表仍懒加�
 | `--device none` | 116.2 | 19.06 | ~7% / 0.4 GB | 完全不碰 CUDA |
 | **`GGML_OP_OFFLOAD_MIN_BATCH=64`** | 214.4 | 19.85 | prefill 用 GPU | 两全 |
 | **`GGML_OP_OFFLOAD_MIN_BATCH=128`（定型）** | ~212 | 20.1\~20.7 | prefill 用 GPU | 定型（MTP 校验批也避开） |
-| 整层卸载 `-ngl 40 --cpu-moe`（旧设计） | — | 3.97 | **93%** / 2.9 GB | DeltaNet 层微内核空转，不可用 |
+| 整层卸载 `-ngl 40 --cpu-moe`（3GB 卡） | — | 3.97 | **93%** / 2.9 GB | 贴顶分页（见下），小显存判负 |
 
 **机理**：本 fork 有 N 卡时权重默认放 `CUDA_Host`（页锁定零拷贝主机内存）；`op_offload` 默认阈值 32
 会把解码图中约 101 个节点派给 CUDA0（读主机内存过 PCIe），同时分配约 1035 MiB CUDA0 计算缓冲 ——
 显存被占、GPU 有一定利用率，但解码慢 23%。设为 128 后：prefill（批 1536/2048）仍走 GPU 加速，
 decode（批 1\~8）全部留在 CPU。**这就是「显存只分配、没真正加速」的根因。**
+
+**2026-12-23 复算修订（0.4.2）**：对 hcq8 权重逐张量实测（`_维护脚本/qwen4_layer_stats.py`）
+发现，`-ngl 40 --cpu-moe` 在 3GB 卡塌到 3.97 t/s 的主因不是「DeltaNet 微内核空转」，而是
+贴顶分页：40 层非专家权重 1246 MiB + output/output_hc 410 MiB + KV(q8, 32K) 327 MiB +
+计算缓冲 620 MiB ≈ **3.3 GiB，超过这块卡 ~2760 MiB 的实测安全线**；13.4 GiB 的
+`per_layer_token_embd`（PLE n-gram 嵌入表）属 LAYER_INPUT，llama.cpp 恒放 CPU，
+并不上 GPU、不构成额外压力。因此启动脚本改为按显存门槛分路：
+
+| 显存 | Qwen4 行为（GPU_MODE=auto） |
+|---|---|
+| < 8GB | 纯 CPU 解码 + GPU prefill（判负区间，原行为） |
+| 8GB | `ngl=40 --n-cpu-moe 33`（32K 档）起，专家层 4\~7 层上显存随上下文自动收缩 |
+| 12GB | `ngl=40 --n-cpu-moe 28`，专家 12 层 |
+| 16GB | `ngl=40 --n-cpu-moe 24`，专家 16 层 |
+| 20GB+ | 专家不设上限；32GB 卡 40 层专家全上显存 |
+
+预算标定换用 Qwen4 专用值：每层非专家最大 47 MiB（实测均值 31.2）+ 非层固定 410 MiB；
+8GB 卡 32K 档预计显存用量约 6 GiB / 8 GiB。Qwen4 专用常量见生成脚本
+`GPU_QWEN4_MIN_VRAM` / `GPU_QWEN4_LAYER_MIB` / `GPU_QWEN4_NONLAYER_MIB`。
+8GB+ 实机验证受当前设备限制未做（本机仅 3GB 卡），数值来自静态预算仿真
+（`check_budget.py`，11 种显卡 × 7 档位 × 2 模型全通过）；首次在 8GB+ 卡上启动时，
+请核对启动信息里的「显存对账」行确认无越界分页。
 
 ### 3.2 减少每 token 读取量：本地 `-hcq8` 模型
 

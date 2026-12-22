@@ -60,8 +60,14 @@ GPUS = [
 ]
 TIERS = [(1, 32768), (2, 49152), (3, 65536), (4, 98304),
          (5, 131072), (6, 163840), (7, 196608)]
+# 两组模型各跑一遍：Qwen3.6 走通用 auto 路线；Qwen4 走「8GB+ 混合卸载 / 8GB- 纯 CPU」
+# 的显存门槛分路（MODEL 名含 Qwen4 才触发 :BGA_HAVE 里的分路判断）。
+MODELS = [
+    ("Qwen3.6", "", 22134528992 // 1048576),
+    ("Qwen4", "Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8",
+     36007915296 // 1048576),
+]
 DESKTOP = 300          # Windows 桌面 + 浏览器典型占用
-MODEL_BYTES = 22134528992   # 官方 UD-Q4_K_M
 
 # 视觉塔用占位文件：本工具只验证「载入视觉塔时」的预算，不读文件内容。
 # 这样在副本目录、或没下载模型的机器上也能跑出与实机一致的预算结果
@@ -75,18 +81,20 @@ head = ['@echo off', 'chcp 936 <nul >nul 2>nul', 'set "GPU_AVAILABLE=1"',
         'set "MMPROJ_OFFLOAD=host"',
         'set "MMPROJ=%s"' % FAKE_MMPROJ]
 script = head + consts + ['']
-for name, total in GPUS:
-    for tier, ctx in TIERS:
-        script += [
-            f'set "GPU_TOTAL_MIB={total}"',
-            f'set "GPU_OTHER_MIB={DESKTOP}"',
-            f'set "GPU_FREE_MIB={total - DESKTOP}"',
-            f'set "MODEL_MB={MODEL_BYTES // 1048576}"',
-            f'set "CTX={ctx}"',
-            'call :BGA_CALC_ALL',
-            f'echo R;{name};{tier};{ctx};%BGA_N%;%BGA_MMPROJ%;%BGA_KVNAME%;%BGA_KVUSED%;%BGA_NCMOE%;%BGA_EXPERT_GPU%;%BGA_AVAIL%;%GPU_ARGS%;%NEED_GB%',
-            '',
-        ]
+for mname, mmodel, mmb in MODELS:
+    for name, total in GPUS:
+        for tier, ctx in TIERS:
+            script += [
+                f'set "MODEL={mmodel}"',
+                f'set "GPU_TOTAL_MIB={total}"',
+                f'set "GPU_OTHER_MIB={DESKTOP}"',
+                f'set "GPU_FREE_MIB={total - DESKTOP}"',
+                f'set "MODEL_MB={mmb}"',
+                f'set "CTX={ctx}"',
+                'call :BGA_CALC_ALL',
+                f'echo R;{mname}-{name};{tier};{ctx};%BGA_N%;%BGA_MMPROJ%;%BGA_KVNAME%;%BGA_KVUSED%;%BGA_NCMOE%;%BGA_EXPERT_GPU%;%BGA_AVAIL%;%GPU_ARGS%;%NEED_GB%',
+                '',
+            ]
 # 一次性进入 auto 分支（GPU_ARGS 由 :BUILD_GPU_ARGS 产出）
 script += ['set "CTX=16384"', 'exit /b 0', ''] + body + [''] + needctx
 script += ['', ':BGA_CALC_ALL', 'call :BUILD_GPU_ARGS', 'call :NEED_FOR_CTX %CTX%', 'exit /b 0', '']
@@ -114,13 +122,15 @@ for r in rows:
     flag = ""
     if n_i < 0:
         flag = "  <== 负数层数！"
-    if n_i >= 8 and ("--n-gpu-layers %s " % n_i) not in args + " ":
+    # 纯 CPU 行（Qwen4 <8GB 门控 / 空闲显存不足）不经过 auto 预算计算，
+    # BGA_N 列是残留值，没有意义，不做层数-参数一致性比对。
+    cpu_only = "--n-gpu-layers 0" in args
+    if n_i >= 8 and not cpu_only and ("--n-gpu-layers %s " % n_i) not in args + " ":
         got = args.split("--n-gpu-layers ")[1].split()[0] if "--n-gpu-layers " in args else "?"
         flag = "  <== 参数串(%s)与层数(%d)不一致！" % (got, n_i)
     # 专家卸载一致性：ncmoe==40 应走 --cpu-moe；1..39 应走 --n-cpu-moe ncmoe；0 应两者都无
     # 层数 < 8 时脚本会主动退回纯 CPU（--n-gpu-layers 0），此时专家天然全在内存，
     # 不该要求 --cpu-moe —— 这是刻意的降级，不是参数遗漏。
-    cpu_only = "--n-gpu-layers 0" in args
     if ncmoe.isdigit() and not cpu_only:
         nc = int(ncmoe)
         if nc >= 40 and "--cpu-moe" not in args:

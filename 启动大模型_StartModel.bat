@@ -341,6 +341,19 @@ set "GPU_VRAM_BAND_T3B=15000" REM µÍÓÚËüËã 14G ´ø£¨14336£©
 
 set "GPU_VRAM_BAND_FULL=20000" REM µÍÓÚËüËã 16G ´ø£¨16384£©£»´ïµ½»ò³¬¹ýÔò±£³Ö¾ÉÐÐÎª£¨×¨¼Ò²»ÉèÉÏÏÞ£©
 
+REM Qwen4£¨qwen4exp£©»ìºÏÐ¶ÔØ×¨ÓÃ±ê¶¨£¨2026-12-23£¬ÓÃ qwen4_layer_stats.py ¶Ô
+REM hcq8 È¨ÖØÖðÕÅÁ¿Êµ²â£¬Óë Qwen3.6 µÄÍ¨ÓÃÖµ·Ö¿ª£©£º
+REM   Ã¿²ã·Ç×¨¼ÒÆ½¾ù 31.2 MiB / ×î´ó 47.0 MiB£¨blk.1£©£»µ¥²ã×¨¼Ò×î´ó 498 MiB£¬
+REM   ÓëÍ¨ÓÃ GPU_EXPERT_LAYER_MIB=500 Ò»ÖÂ£¬²»ÁíÉè£»ngl>0 Ê±±ØÉÏ GPU µÄ·Ç²ã
+REM   È¨ÖØÖ»ÓÐ output 398 + output_hc Ô¼ 4 ¡Ö 410 MiB ¡ª¡ª token_embd Óë 13.4 GiB
+REM   µÄ per_layer_token_embd Êô LAYER_INPUT£¬ºãÔÚ CPU£¨llama-model.cpp dev_input
+REM   ×¢ÊÍ£©£¬²»ÉÏ GPU¡£3GB ¿¨µ±Äê ngl=40 Ëúµ½ 3.97 t/s µÄÖ±½ÓÔ­ÒòÊÇ¡¸40 ²ãÈ¨ÖØ
+REM   + output + KV + ¼ÆËã»º³å ¡Ö 3.3 GiB ³¬¹ý 3 GiB ±ê³Æ¡¹µÄÌù¶¥·ÖÒ³£¬²»ÊÇ
+REM   DeltaNet ±¾Éí£»8 GB ÆðÔ¤Ëã¿íÔ££¨8G ¿¨ 32K µµÊµ¼ÊÓÃÁ¿Ô¼ 6 GiB£©£¬²Å·Å¿ª»ìºÏÐ¶ÔØ¡£
+set "GPU_QWEN4_MIN_VRAM=8000"  REM Qwen4 »ìºÏÐ¶ÔØ×îµÍÏÔ´æÃÅ¼÷£¨MiB£©£º8GB ´øÆð×Ô¶¯ÆôÓÃ£»ÒÔÏÂ±£³Ö´¿ CPU ½âÂë + GPU prefill
+set "GPU_QWEN4_LAYER_MIB=48"   REM Qwen4 Ã¿²ã·Ç×¨¼ÒÈ¨ÖØÔ¤Ëã£¨MiB£©£ºÊµ²â×î´ó 47.0 ÉÏÈ¡Õû£¬·ÀÔ½½ç·ÖÒ³
+set "GPU_QWEN4_NONLAYER_MIB=410" REM Qwen4 ngl>0 Ê±±ØÉÏ GPU µÄ·Ç²ãÈ¨ÖØ£¨MiB£©£ºoutput 398 + output_hc 4 + ¶ÔÆëÓàÁ¿
+
 set "GPU_EXPERT_CAP_T1=8"     REM ×¨¼Ò²ãÉÏÏÞ£º8G ¼°ÒÔÏÂ·Åµ½ 8 ²ã£¨2026-10-22 ÔÚ RTX 2070 8GB Êµ²â£º96K µµÔÚ 512 MiB ÓàÁ¿µ×ÏßÏÂ×Ô¶¯Âäµ½ 7 ²ã£¬decode 47.3 t/s£»E=8 ÊÇ 47.0£¬²îÔÚÔëÉùÄÚ£¬µ«ÓàÁ¿ÉÙ 450 MiB£©
 
 set "GPU_EXPERT_CAP_T2=12"    REM 12G ´ø£¨12288£©£º°´ 8G Êµ²âµÄ 8 ²ãÌ§ 45~50% ¡ú 12 ²ã
@@ -3371,31 +3384,57 @@ exit /b 0
 
 :BGA_HAVE
 
-REM ---- Qwen4£¨qwen4exp DeltaNet »ìºÏ¼Ü¹¹£©GPU ÅÐ¸º£¨2026-12-22 Êµ²â£©----
+REM ·Ç²ã¹Ì¶¨È¨ÖØ£¨ngl>0 Ê±±ØÉÏ GPU µÄ output/output_hc µÈ£©£ºÄ¬ÈÏ 0£¬Qwen4 »ìºÏ·ÖÖ§¸²¸Ç¡£
 
-REM Qwen4 µÄ 25 ¸ö DeltaNet Ñ­»·²ãÐ¶µ½ GPU ºó£¬Ã¿ token ´¥·¢º£Á¿Î¢ÄÚºË´®ÐÐµ÷¶È¡£
+set "GPU_NONLAYER_MIB=0"
 
-REM Êµ²â£¨GTX 1060 3GB / 16 Ïß³Ì£©£ºngl=0 ´¿ CPU TG 12.4 t/s£»ngl=40 --cpu-moe
+REM ---- Qwen4£¨qwen4exp DeltaNet »ìºÏ¼Ü¹¹£©GPU ²ßÂÔ£º°´ÏÔ´æÃÅ¼÷·ÖÂ·£¨2026-12-23 ÐÞ¶©£©----
 
-REM ½ö 3.0 t/s£¨-76%£©£»ngl=34 È«Ð¶Ëú·½µ½ 4.2¡£ÏÂ·½ auto µÄ¡¸Ð¶²ãÌáËÙ¡¹²ßÂÔ
+REM 2026-12-22 ÔÚ GTX 1060 3GB ÉÏÊµ²â ngl=40 --cpu-moe ½ö 3.97 t/s£¨Í¬²âÊÔ 32 Ïß³Ì
 
-REM Ö»¶ÔÈ«×¢ÒâÁ¦Ä£ÐÍ³ÉÁ¢£¨Qwen3.6£ºngl=40 20.5 > ngl=0 13.8£©£¬¶Ô Qwen4 È«Ãæ·´Ïò¡£
+REM ¿Ú¾¶ 3.0 t/s£©£¬µ±Ê±ÅÐÎª¡¸DeltaNet ÉÏ GPU È«Ãæ·´Ïò¡¹¡£2026-12-23 ¶Ô hcq8 È¨ÖØ
 
-REM Òò´Ë Qwen4 Ò»ÂÉ´¿ CPU£¨GPU_MODE=manual Ç¿ÖÆ³ýÍâ£©£»MTP Í¶»ú¼ÓËÙ²»ÊÜÓ°Ïì¡£
+REM ÖðÕÅÁ¿¸´Ëã£º40 ²ã·Ç×¨¼Ò 1246 MiB + output 410 MiB + KV(q8,32K) 327 MiB +
+
+REM ¼ÆËã»º³å 620 MiB ¡Ö 3.3 GiB£¬³¬¹ýÕâ¿é¿¨ ~2760 MiB µÄÊµ²â°²È«Ïß£¨¼û
+
+REM GPU_BAND_SMALL ×¢ÊÍ£©¡ª¡ª Ëú·½Ö±½ÓÔ­ÒòÊÇÌù¶¥·ÖÒ³£»13.4 GiB µÄ
+
+REM per_layer_token_embd Êô LAYER_INPUT ºãÔÚ CPU£¬²»¹¹³É¶îÍâÑ¹Á¦¡£¾Ý´Ë¸ÄÎª°´ÏÔ´æ·ÖÂ·£º
+
+REM   ÏÔ´æ < GPU_QWEN4_MIN_VRAM£¨8GB£©£º±£³Ö´¿ CPU ½âÂë + GPU prefill£¨ÅÐ¸ºÇø¼ä£©£»
+
+REM   ÏÔ´æ ¡Ý ÃÅ¼÷£º×ßÏÂ·½ auto »ìºÏÐ¶ÔØÂ·Ïß£¬Ô¤Ëã±ê¶¨»»ÓÃ Qwen4 ×¨ÓÃÖµ
+
+REM   £¨GPU_QWEN4_LAYER_MIB / GPU_QWEN4_NONLAYER_MIB£©£¬MTP ²Ý¸åÈÔÔÚ CPU¡£
 
 echo %MODEL% | findstr /i "Qwen4" >nul
 
-if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" (
+if errorlevel 1 goto :BGA_Q4_DONE
 
-  REM GPU Ö»ÓÃÓÚ prefill£¨op_offload£©£¬½âÂëÓë MTP ²Ý¸å¶¼ÔÚ CPU£¨²ÎÊýÒÑÔÚÇ°ÃæÍ³Ò»ÉèÖÃ£©
+if /i "%GPU_MODE%"=="manual" goto :BGA_Q4_DONE
 
-  set "GPU_STRATEGY=´¿ CPU ½âÂë + GPU prefill£¨Õû²ãÉÏ GPU Êµ²â¸ºÓÅ»¯£º3.97 t/s£¬ÒÑ×Ô¶¯Ìø¹ý£©"
+if %GPU_TOTAL_MIB% GEQ %GPU_QWEN4_MIN_VRAM% goto :BGA_Q4_HYBRID
 
-  set "BGA_USED_CAP=0"
+REM GPU Ö»ÓÃÓÚ prefill£¨op_offload£©£¬½âÂëÓë MTP ²Ý¸å¶¼ÔÚ CPU£¨²ÎÊýÒÑÔÚÇ°ÃæÍ³Ò»ÉèÖÃ£©
 
-  exit /b 0
+set "GPU_STRATEGY=´¿ CPU ½âÂë + GPU prefill£¨ÏÔ´æ %GPU_TOTAL_MIB% MiB ²»×ã %GPU_QWEN4_MIN_VRAM% MiB ÃÅ¼÷£¬»ìºÏÐ¶ÔØÊµ²â¸ºÓÅ»¯ÒÑÌø¹ý£»8GB ¼°ÒÔÉÏ×Ô¶¯ÆôÓÃ£©"
 
-)
+set "BGA_USED_CAP=0"
+
+exit /b 0
+
+:BGA_Q4_HYBRID
+
+REM Qwen4 »ìºÏÐ¶ÔØµÄ×¨ÓÃ±ê¶¨£¨¼û¶¥²¿³£Á¿×¢ÊÍ£©£ºÃ¿²ãÔ¤Ëã 48 MiB¡¢·Ç²ã¹Ì¶¨ 410 MiB¡£
+
+REM ×¨¼Òµ¥²ãÑØÓÃÍ¨ÓÃ 500£¨Qwen4 Êµ²â×î´ó 498£©£¬KV ÏµÊý¹«Ê½ÑØÓÃ£¨¼û :BGA_CALC ×¢ÊÍ£©¡£
+
+set "GPU_LAYER_MIB=%GPU_QWEN4_LAYER_MIB%"
+
+set "GPU_NONLAYER_MIB=%GPU_QWEN4_NONLAYER_MIB%"
+
+:BGA_Q4_DONE
 
 REM ¼Ç×¡µµÎ»Ïß³ÌÊý£ºÏÔ´æ²»×ã×ÔÓúÈôÒ»Â·ÍË»Ø´¿ CPU£¬Òª°ÑËü»Ö¸´»ØÀ´
 
@@ -3649,9 +3688,9 @@ set "BGA_MMPROJ_TXT=%BGA_MMPROJ%"
 
 if /i "%MMPROJ_OFFLOAD%"=="host" if not "%BGA_MMPROJ_AUTOOFF%"=="1" set "BGA_MMPROJ_TXT=0£¨ÏµÍ³ÄÚ´æ/host£©"
 
-set "GPU_BUDGET=ÏÔ´æ %GPU_TOTAL_MIB% MiB - ÆäËü³ÌÐò %GPU_OTHER_MIB% - ¼ÆËã/ÉÏÏÂÎÄ %GPU_FIXED_MIB% - ÊÓ¾õËþ %BGA_MMPROJ_TXT% - KV£¨%BGA_KVNAME%£©%BGA_KVUSED% - °²È«µæ %GPU_SAFETY_MIB% ¡ú ¿É¸øÈ¨ÖØ %BGA_AVAIL% MiB£¨¡Â%GPU_LAYER_MIB% = %BGA_N% ²ã£©£¬×¨¼Ò²ãÉÏÏÞ %BGA_ECAP%£¬×îÖÕÓàÁ¿ %BGA_SLACK% MiB"
+set "GPU_BUDGET=ÏÔ´æ %GPU_TOTAL_MIB% MiB - ÆäËü³ÌÐò %GPU_OTHER_MIB% - ¼ÆËã/ÉÏÏÂÎÄ %GPU_FIXED_MIB% - ·Ç²ãÈ¨ÖØ %GPU_NONLAYER_MIB% - ÊÓ¾õËþ %BGA_MMPROJ_TXT% - KV£¨%BGA_KVNAME%£©%BGA_KVUSED% - °²È«µæ %GPU_SAFETY_MIB% ¡ú ¿É¸øÈ¨ÖØ %BGA_AVAIL% MiB£¨¡Â%GPU_LAYER_MIB% = %BGA_N% ²ã£©£¬×¨¼Ò²ãÉÏÏÞ %BGA_ECAP%£¬×îÖÕÓàÁ¿ %BGA_SLACK% MiB"
 
-set "GPU_BUDGET_EN=VRAM %GPU_TOTAL_MIB% - other apps %GPU_OTHER_MIB% - compute/ctx %GPU_FIXED_MIB% - mmproj %BGA_MMPROJ% - KV£¨%BGA_KVNAME%£©%BGA_KVUSED% - headroom %GPU_SAFETY_MIB% ¡ú weights %BGA_AVAIL% MiB = %BGA_N% layers / expert cap %BGA_ECAP% / slack %BGA_SLACK% MiB"
+set "GPU_BUDGET_EN=VRAM %GPU_TOTAL_MIB% - other apps %GPU_OTHER_MIB% - compute/ctx %GPU_FIXED_MIB% - non-layer %GPU_NONLAYER_MIB% - mmproj %BGA_MMPROJ% - KV£¨%BGA_KVNAME%£©%BGA_KVUSED% - headroom %GPU_SAFETY_MIB% ¡ú weights %BGA_AVAIL% MiB = %BGA_N% layers / expert cap %BGA_ECAP% / slack %BGA_SLACK% MiB"
 
 set "GPU_STRATEGY=·Ç×¨¼ÒÈ¨ÖØÉÏÏÔ´æ£¨%BGA_N%/%GPU_NLAYER% ²ã£©£¬×¨¼ÒÉÏÏÔ´æ %BGA_EXPERT_GPU% ²ã£¨±¾ÏÔ´æµµÉÏÏÞ %BGA_ECAP%£©+ ÁôÄÚ´æ %BGA_NCMOE% ²ã£¬µ¥²¢·¢²Û£¬KV %BGA_KVNAME%"
 
@@ -3708,7 +3747,7 @@ set "BGA_KVQ="
 
 set "BGA_KVNAME=f16"
 
-set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVF16% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVF16% - %GPU_SAFETY_MIB%
 
 set /a BGA_N=%BGA_AVAIL% / %GPU_LAYER_MIB%
 
@@ -3729,7 +3768,7 @@ exit /b 0
 :BGA_CALC_FORCE_Q8
 
 REM Ç¿ÖÆ q8_0 Ö§Â·£ºKV °´ CTX/100 ¼Æ¡£Ëã³ö²ãÊýºóÁ¢¿Ì·â¶¥£¨ÀíÓÉÍ¬ÉÏ£©¡£
-set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
 
 set /a BGA_N=%BGA_AVAIL% / %GPU_LAYER_MIB%
 
@@ -3749,7 +3788,7 @@ REM »¹Ã»µ½²ãÊýÉÏÏÞ ¡ª¡ª ÔÙËãÒ»±é q8_0£¨KV ¼õ°ë£©¡£Ð¡ÏÔ´æ¿¨ÉÏÕâÍ¨³£ÄÜ¶à×° 8 ²ã×óÓ
 
 REM ¶ø´ú¼ÛÖ»ÓÐÔ¼ 0.7% ËÙ¶È£¬ËùÒÔÖ»Òª¶à³ö 2 ²ãÒÔÉÏ¾Í»» q8_0£»Ö»¶à 1 ²ã²»ÖµµÃ½µ KV ¾«¶È¡£
 
-set /a BGA_AVAIL2=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
+set /a BGA_AVAIL2=%GPU_TOTAL_MIB% - %GPU_OTHER_MIB% - %GPU_FIXED_MIB% - %BGA_MMPROJ% - %GPU_NONLAYER_MIB% - %BGA_KVQ8% - %GPU_SAFETY_MIB%
 
 set /a BGA_N2=%BGA_AVAIL2% / %GPU_LAYER_MIB%
 
