@@ -67,6 +67,9 @@ ROOT_FILES = [
 # 子目录：整目录收录
 SUB_DIRS = [
     os.path.join("llama.cpp", "build-zen5", "bin"),
+    # 原生启动辅助器（2026-12-22）：gpu_probe.exe（源码 native\gpu_probe.c，
+    # build_gpu_probe.bat 编译）。缺席时启动器自动回退 nvidia-smi/curl 旧路径。
+    os.path.join("_维护脚本", "bin"),
 ]
 
 # 单独收录的文件
@@ -148,6 +151,9 @@ def main():
         for fn in sorted(os.listdir(full)):
             if fn.lower() in {s.lower() for s in BIN_SKIP}:
                 print("  [排除] %s（可选组件，不入公开包）" % os.path.join(reldir, fn))
+                continue
+            if fn.lower().endswith(".log"):
+                print("  [排除] %s（构建日志）" % os.path.join(reldir, fn))
                 continue
             p = os.path.join(full, fn)
             if os.path.isfile(p):

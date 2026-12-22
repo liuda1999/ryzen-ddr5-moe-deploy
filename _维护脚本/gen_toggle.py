@@ -168,6 +168,27 @@ set "MMPROJ=%ROOT%llama.cpp\models\mmproj-BF16.gguf"
 
 set "SERVER_EXE=%BIN_DIR%\llama-server.exe"
 
+REM ------------------------------------------------------------
+REM Native launcher helper (2026-12-22): a tiny MSVC-built exe that
+REM replaces slow subprocess chains on the launch path:
+REM   launch     = detached CreateProcess, returns PID directly
+REM                (was: powershell + WScript.Shell wrapper, then a
+REM                Get-Process poll loop, one spawn per second)
+REM   wait-ready = in-process 250 ms /health poll + pid-alive check
+REM                + incremental log OOM scan
+REM                (was: curl + tasklist spawned every 5 s)
+REM VRAM sampling (GPU_OTHER_MIB / wait-free / audit) intentionally
+REM stays on nvidia-smi: NVML "used" differs from nvidia-smi by about
+REM 110 MiB (driver reservation accounting), which would shift the
+REM calibrated budget and the 600 MiB hint. Keep one measurement truth.
+REM If the exe is missing everything falls back to the legacy path,
+REM byte-for-byte identical behavior to previous versions.
+set "GPU_PROBE_EXE=%ROOT%_维护脚本\bin\gpu_probe.exe"
+
+set "PROBE_NATIVE=0"
+
+if exist "%GPU_PROBE_EXE%" set "PROBE_NATIVE=1"
+
 set "LOG_DIR=%ROOT%logs"
 
 set "PID_FILE=%LOG_DIR%\server.pid"
@@ -1275,9 +1296,59 @@ set "MMPROJ_OFF_PS="
 
 if defined MMPROJ_PS if /i "%MMPROJ_OFFLOAD%"=="host" set "MMPROJ_OFF_PS=' --no-mmproj-offload' +"
 
+REM ------------------------------------------------------------
+REM Native fast path: launch via gpu_probe.exe (CreateProcess, detached,
+REM stdin=NUL, stdout/stderr redirected to the log by handles), get the
+REM PID in one step. Server args and mmproj/offload conditions are
+REM identical to the powershell path below.
+if "%PROBE_NATIVE%"=="0" goto :LAUNCH_POWERSHELL
+
+set "LAUNCH_CMD=%SERVER_EXE% --model %MODEL%"
+
+set "NAT_MMPROJ=0"
+
+if exist "%MMPROJ%" if not "%MMPROJ_SW%"=="off" if not "%BGA_MMPROJ_AUTOOFF%"=="1" set "NAT_MMPROJ=1"
+
+if "%NAT_MMPROJ%"=="1" set "LAUNCH_CMD=%LAUNCH_CMD% --mmproj %MMPROJ%"
+
+if "%NAT_MMPROJ%"=="1" if /i "%MMPROJ_OFFLOAD%"=="host" set "LAUNCH_CMD=%LAUNCH_CMD% --no-mmproj-offload"
+
+set "LAUNCH_CMD=%LAUNCH_CMD% --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS%"
+
+set "SRV_PID="
+
+REM 路径在本项目全部不含空格，for /f 反引号里一律不加引号 —— 带引号会被
+REM cmd /c 的首尾引号剥离规则破坏（「文件名、目录名或卷标语法不正确」），
+REM 与上方 curl 行同款做法。
+for /f "usebackq delims=" %%a in (`%GPU_PROBE_EXE% launch --log %LOG_FILE% -- %LAUNCH_CMD% 2^>nul`) do set "SRV_PID=%%a"
+
+if defined SRV_PID goto :LAUNCH_PID_OK
+
+call :GPU_MAYBE_RETRY "进程未能启动（原生 CreateProcess 失败）"
+
+if "%RETRY_GO%"=="1" goto :LAUNCH_TRY
+
+echo [错误/ERROR] 进程启动失败，请查看日志 / process failed to start, check the log：
+
+echo        %LOG_FILE%
+
+if exist "%LOG_FILE%" powershell -NoProfile -Command "Get-Content -LiteralPath '%LOG_FILE%' -Tail 25"
+
+pause
+
+exit /b 1
+
+:LAUNCH_PID_OK
+
+goto :LAUNCH_LAUNCHED
+
+:LAUNCH_POWERSHELL
+
 powershell -NoProfile -Command "$q=[char]34; $c='cmd /c ' + $q + $q + '%SERVER_EXE%' + $q + ' --model ' + $q + '%MODEL%' + $q + %MMPROJ_PS% %MMPROJ_OFF_PS% ' --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% < nul > ' + $q + '%LOG_FILE%' + $q + ' 2>&1' + $q; (New-Object -ComObject WScript.Shell).Run($c, 0, $false) | Out-Null"
 
 
+
+:LAUNCH_LAUNCHED
 
 echo [信息/INFO] 正在加载/Loading %MODEL_GB% GB 模型到内存，请稍候 / usually 30~90 s ...
 
@@ -1286,6 +1357,10 @@ echo [信息/INFO] 日志/LOG：%LOG_FILE%
 echo.
 
 
+
+REM 原生路径已在上面拿到 PID，直接跳过轮询
+
+if "%PROBE_NATIVE%"=="1" goto :GOT_PID
 
 REM 等待进程出现，取得 PID
 
@@ -1339,6 +1414,8 @@ set /a TICK=0
 
 :WAIT_READY
 
+if "%PROBE_NATIVE%"=="1" goto :WR_NATIVE
+
 ping -n 6 127.0.0.1 >nul
 
 set /a SEC+=5
@@ -1368,6 +1445,26 @@ echo        ... 已等待/waited %SEC% 秒/s（模型加载中/loading model）
 goto :WAIT_READY
 
 
+
+REM ------------------------------------------------------------
+REM Native fast path: one process does the whole wait -- poll /health
+REM every 250 ms, check pid-alive, scan the log incrementally for OOM
+REM signatures. Crash detection granularity drops from 5 s ticks to
+REM 250 ms. WAIT n lines on stderr act as progress; the last stdout
+REM line (RESULT xx) decides the branch.
+:WR_NATIVE
+
+set "WR_STATE="
+
+for /f "usebackq delims=" %%a in (`%GPU_PROBE_EXE% wait-ready --port %PORT% --pid %SRV_PID% --timeout %READY_TIMEOUT% --progress 15 --log %LOG_FILE%`) do set "WR_STATE=%%a"
+
+if "%WR_STATE%"=="RESULT READY" goto :READY_OK
+
+if "%WR_STATE%"=="RESULT DEAD_OOM" goto :READY_DEAD
+
+if "%WR_STATE%"=="RESULT DEAD" goto :READY_DEAD
+
+goto :READY_TIMEOUT
 
 :READY_DEAD
 
@@ -3169,7 +3266,7 @@ exit /b 0
 
 REM 记住档位线程数：显存不足自愈若一路退回纯 CPU，要把它恢复回来
 
-REM（GPU 模式下 THREADS 会被换成 GPU_THREADS，见下方「真的上了 GPU」分支）。
+REM （GPU 模式下 THREADS 会被换成 GPU_THREADS，见下方「真的上了 GPU」分支）。
 
 set "BGA_TIER_THREADS=%THREADS%"
 
