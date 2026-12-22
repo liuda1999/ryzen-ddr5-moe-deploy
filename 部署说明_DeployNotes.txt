@@ -12,7 +12,7 @@
     - Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8.gguf  35,609,374,496 字节（本地优化，优先）
     - mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf    1,271,280,000 字节（由 Q8_0 重定量化，优先）
     - mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf     2,018,664,576 字节（官方回退）
-    - mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf    902,822,528 字节（视觉，后续阶段）
+    - mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf    902,822,528 字节（视觉组件，可选；默认不包含，自行放入 models 即自动启用）
 
   验收数据（0.4.1，档位 3 / 64K，Ryzen 9 9950X / 64 GB DDR5-6000 / GTX 1060 3 GB）：
     - 短提示创作 temp0.7：20~22 t/s；34K 上下文：PP 153.8 t/s，TG 19.9 t/s

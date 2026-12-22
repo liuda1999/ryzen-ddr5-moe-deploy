@@ -83,7 +83,7 @@ echo [5/11] 视觉投影 / Vision projector（多模态/multimodal，缺失不影响纯文本 / o
 if exist "%MMPROJ%" (
   echo         正常/OK    mmproj-Qwen4-...-BF16.gguf
 ) else (
-  echo         [警告/WARN] 未找到 mmproj / not found，将只能处理纯文本 / text-only
+  echo         [警告/WARN] 未找到 mmproj / not found，将只能处理纯文本 / text-only（可选：需要图片请按 README 5.1 自行接入）
   set "WARN=1"
 )
 if exist "%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf" (

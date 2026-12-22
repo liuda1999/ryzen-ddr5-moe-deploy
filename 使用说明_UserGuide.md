@@ -116,8 +116,11 @@ GPU 在 Qwen4 上只承担 **prefill（批处理）**；解码与 MTP 草稿都�
   （3.9 t/s），脚本已自动跳过；`GPU_MODE=manual` 可强制，不推荐。
 - **线程与批量**：Qwen4 自动选 **16 线程**（解码 CPU 约 50%）、`-ub 2048`、`--parallel 1`、
   `--load-mode none`（避免首次大提示缺页；启动多约 3 秒、常驻约 25 GB）。
-- **视觉投影**：当前阶段先跑文本；放入 `models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf`
-  才会启用（会让纯文本 prefill 慢约 12%）。
+- **视觉组件（默认不包含，可选）**：默认纯文本运行。需要图片理解时，下载
+  `mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf`（0.84 GB，链接与完整接入/API 示例见
+  README 5.1 或 `llama.cpp\models\下载模型.md`），放入 `llama.cpp\models\` 后重启服务，
+  启动器会自动加 `--mmproj ... --no-mmproj-offload` 并加载视觉塔（实测图片理解可用）。
+  加载后纯文本 prefill 约慢 12%；移除该文件并重启即恢复纯文本。
 
 ---
 
@@ -133,10 +136,10 @@ GPU 在 Qwen4 上只承担 **prefill（批处理）**；解码与 MTP 草稿都�
 | `llama.cpp\build-zen5\bin\` | 运行产物：`llama-server.exe`、`llama.dll`（定制 Qwen4 内核）、CPU 变体 DLL、可选 CUDA 后端 |
 
 **换模型**：把对应 `.gguf` 放进 `llama.cpp\models\` 即自动识别（优先级：
-Qwen4 Q4_K_M-hcq8 → Qwen4 Q4_K_M → Qwen4 Q3_K_M → 旧版 Qwen3.6 回滚）。**无需改脚本**。
+Qwen4 Q4_K_M-hcq8 → Qwen4 Q4_K_M → Qwen4 Q3_K_M）。**无需改脚本**。
 
-**精简 / 回滚**：删除 `-hcq8` 文件会回落到官方 Q4_K_M（速度 -7% 左右）；
-移走 Qwen4 后可回退旧版 Qwen3.6（仅兼容回滚，参数逻辑自动切换回旧 GPU 混合卸载模式）。
+**精简**：删除 `-hcq8` 文件会回落到官方 Q4_K_M（速度 -7% 左右）。
+关于 Qwen3.6 的部署配置与历史数据，请查看之前版本（v0.4.0 及更早 Releases / `_维护脚本/releases/`）。
 
 **改脚本的正确姿势**：所有 `.bat` 为 GBK + CRLF。修改 `_维护脚本\gen_toggle.py` /
 `gen_check.py` 后执行：
@@ -187,3 +190,10 @@ curl -H "Authorization: Bearer <你的密钥>" ^
 
 本项目为「源码公开 + 非商业使用」：个人 / 科研 / 公益免费；任何商业用途须事先取得作者书面授权，
 详见根目录 [`LICENSE`](LICENSE)。模型权重遵循其原始许可（见模型页面）。
+
+---
+
+## 九、关于 Qwen3.6 与历史版本
+
+本文档只介绍当前 **Qwen4-35B-A3B** 版本。Qwen3.6 时代的部署配置、GPU 混合卸载方案与实测数据
+请查看之前版本：GitHub Releases（v0.4.0 及更早）与 `_维护脚本/releases/`。

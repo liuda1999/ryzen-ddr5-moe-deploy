@@ -2696,7 +2696,7 @@ if "%DL_GOTO%"=="menu" (
 
 )
 
-echo   提示/HINT   需要图片理解的话 / for image input，还需下载/also download mmproj-BF16.gguf（0.84 GB）；要 MTP 提速 / for MTP speed-up 也可选 3 号加速头（1.88 GB）
+echo   提示/HINT   需要图片理解的话 / for image input，还需下载/also download mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf（0.84 GB，放入 models 目录即自动启用）；要 MTP 提速 / for MTP speed-up 也可选 3 号加速头（1.88 GB）
 
 echo.
 
@@ -4310,11 +4310,11 @@ echo [5/10] 视觉投影 / Vision projector（多模态/multimodal）
 
 if exist "%MMPROJ%" (
 
-  echo         正常/OK    mmproj-BF16.gguf
+  echo         正常/OK    mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf
 
 ) else (
 
-  echo         [警告/WARN]  未找到 mmproj / not found，将以纯文本模式启动 / text-only mode（不处理图片 / images disabled）
+  echo         [警告/WARN]  未找到 mmproj / not found，将以纯文本模式启动 / text-only mode（可选 / optional：需要图片请按 README 5.1 自行接入）
 
 )
 

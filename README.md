@@ -98,8 +98,9 @@ MoE 每 token 只读少数专家，瓶颈是**内存能把权重喂多快**：
    常驻内存约 25 GB。
 8. **`--parallel 1`**：默认 4 槽位会让并发请求互相抢占（实测第二请求被拖到 1.7 t/s）；
    单用户服务改为单槽位排队，行为确定。
-9. **不加载 mmproj 处理纯文本**：加载视觉投影会让 PP 慢约 12%；当前阶段视觉组件后置，
-   按 Qwen4 命名路径检测，文件不存在自动不传。
+9. **视觉组件默认不包含**：仓库、分发包与启动器不会自动下载 mmproj；默认按纯文本运行。
+   需要图片理解时按 5.1 自行放入 Qwen4 专用 `mmproj-...-BF16.gguf` 即自动启用；
+   加载后纯文本 PP 约慢 12%。旧 `mmproj-BF16.gguf` 为遗留文件，不会被加载。
 
 ### 2.3 硬件基准与 EXPO 自查
 
@@ -128,6 +129,7 @@ Get-CimInstance Win32_PhysicalMemory |
 | 内存 | **64 GB 推荐**（Q4_K_M 常驻约 25 GB；启动器保守预算 40\~42 GB，32 GB 机器会被内存检查拦截）；Q3_K_M 48 GB 起（预算 34\~36 GB） |
 | 磁盘 | 约 **36 GB**（Q4_K_M 33.54 + MTP 头 1.27 + 程序；Q3_K_M 约 31 GB） |
 | 显卡 | **可选**：NVIDIA 独显（CUDA 12.x + `ggml-cuda.dll`）仅用于 prefill 加速；无卡纯 CPU 可用 |
+| 视觉组件 | **可选，默认不包含**：默认纯文本运行；自行下载 Qwen4 专用 mmproj（0.84 GB）放入 `models\` 即自动启用，见 5.1 |
 | 运行时 | **什么都不用装**（VC++ 运行库随包；PowerShell / curl 系统自带） |
 
 | 显存 | 生成速度（32K 档，含 MTP） | 说明 |
@@ -135,8 +137,8 @@ Get-CimInstance Win32_PhysicalMemory |
 | 无独显 / 核显 / A·I 卡 | **约 20 t/s** | 解码与草稿都在 CPU；prefill 由 CPU 承担 |
 | NVIDIA（3 GB 实测） | **20\~22 t/s（34K 上下文 19.9），PP 154\~200 t/s** | 解码纯 CPU（16 线程）；GPU 仅 prefill；草稿在 CPU |
 
-> 显存不再决定「层数」：Qwen4 的 DeltaNet 层上 GPU 实测负优化，整层卸载已自动跳过。
-> 回滚旧版 Qwen3.6 时脚本恢复旧逻辑（旧数据在 TierManual 历史档）。
+> 显存不再决定「层数」：Qwen4 的 DeltaNet 层上 GPU 实测负优化，整层卸载已自动跳过；
+> GPU 只承担 prefill，不参与解码与草稿。
 
 ---
 
@@ -203,13 +205,73 @@ OpenUncensored 权重编辑，行为可审计（Q4_K_M 显式拒绝 1/100，官�
 | [Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf?download=true) | **33.54 GB**（常驻约 25） | **推荐**（64 GB 内存；脚本预算 40\~42 GB）；KLD 0.0873 / 一致率 88.1% |
 | [Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf?download=true) | 29.05 GB | 48 GB 内存起（预算 34\~36 GB）；质量略降（KLD 0.1905） |
 | [mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf?download=true) | 1.88 GB | MTP 加速头（回退版；本地优先用重定量化的 Q4_K_M 版 1.27 GB） |
-| [mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf?download=true) | 0.84 GB | 视觉投影（**后续阶段启用**，当前不需要，加载会慢约 12% PP） |
+| [mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf?download=true) | 0.84 GB | 视觉组件（**默认不包含**；自行下载后按 5.1 放入 `models\` 即自动启用；加载会让纯文本 PP 慢约 12%） |
 
 全部放到 `llama.cpp\models\`。精确字节数与校验见 [`下载模型.md`](llama.cpp/models/下载模型.md)。
 
 > **本地优化件**：① 主模型 `...-Q4_K_M-hcq8.gguf`（BF16/F32 张量转 Q8_0，每 token 少读 400 MB，
 > 启动器优先识别，由 `_维护脚本/requant_hc_q8.py` 生成）；② 加速头优先 `mtp-...-Q4_K_M.gguf`
 > （由 Q8_0 经 `llama-quantize --allow-requantize` 重定量化，1.27 GB），官方 Q8_0 文件作回退。
+
+### 5.1 视觉组件（图片理解，默认不包含，可自行接入）
+
+**当前默认状态**：项目仓库、分发包与启动器的自动下载菜单都**不包含视觉组件**，服务默认以纯文本模式启动
+（mmproj 缺失时 `环境检查_EnvCheck.bat` 第 5 项显示 `[警告/WARN] 未找到 mmproj`，不影响文本推理）。
+`models\mmproj-BF16.gguf` 是旧模型遗留文件，不会被加载；Qwen4 只识别下列专用文件名。
+
+| 项目 | 内容 |
+|---|---|
+| 文件 | `mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf` |
+| 下载链接 | [点击下载 / Download](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf?download=true)（带 `?download=true`） |
+| 原始 URL | `https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf?download=true` |
+| 大小 / 精确字节 | 0.84 GB / 902,822,528 字节 |
+| 放置位置 | `llama.cpp\models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf` |
+
+**接入步骤**
+
+1. 下载上面的文件，按上表文件名放到 `llama.cpp\models\`（文件名必须完全一致）。
+2. 重启服务：`启动大模型_StartModel.bat restart 1`（或先 stop 再 start）。启动器检测到该文件后
+   会自动追加 `--mmproj ... --no-mmproj-offload`（视觉塔放系统内存，约 0.84 GB，不占独显显存）。
+   日志出现 `loaded multimodal model` 即接入成功；也可以运行 `环境检查_EnvCheck.bat` 第 5 项确认。
+3. 不需要图片理解时，移除或重命名该文件并重启，即恢复纯文本模式（默认状态）。
+
+**调用方式**：使用 OpenAI 兼容接口，图片以 base64 data URI（`data:image/jpeg;base64,...`）或远程 URL 传入。
+
+```bat
+curl -H "Authorization: Bearer <你的密钥>" -H "Content-Type: application/json" ^
+  http://127.0.0.1:35035/v1/chat/completions ^
+  -d "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"描述这张图片\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,<BASE64>\"}}]}],\"max_tokens\":512}"
+```
+
+```python
+import base64, json, urllib.request
+
+with open("logo.jpg", "rb") as f:
+    b64 = base64.b64encode(f.read()).decode("ascii")
+
+key = open("api-key.txt", encoding="utf-8").read().strip().splitlines()[-1]
+body = {
+    "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "描述这张图片"},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}},
+    ]}],
+    "max_tokens": 512,
+    "temperature": 0,
+}
+req = urllib.request.Request(
+    "http://127.0.0.1:35035/v1/chat/completions",
+    data=json.dumps(body).encode(),
+    headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+)
+print(json.loads(urllib.request.urlopen(req, timeout=300).read())["choices"][0]["message"]["content"])
+```
+
+**注意事项**
+
+- 加载视觉塔会让纯文本 prefill 慢约 12%；不需要图片时请保持文件不存在。
+- 图片 token 计入上下文预算；图片较多或分辨率较高时注意当前档位的 `ctx` 与 `max_tokens`。
+- 手动启动 `llama-server.exe` 的等价参数为 `--mmproj <文件> --no-mmproj-offload`；本项目启动脚本已自动处理。
+- 当前仅支持视觉投影（图片理解），未提供音频 / 视频等其它模态组件。
 
 ---
 
@@ -244,7 +306,7 @@ OpenUncensored 权重编辑，行为可审计（Q4_K_M 显式拒绝 1/100，官�
 - **34K 以上首次提示**：客户端注入大段系统提示/工具定义时，首次 prefill 需实打实处理这些 token
   （实测 34K 约 3.7 分钟）；之后同一前缀会复用槽位 KV 缓存。输入超过 32K 请选档位 3（64K）。
 - **MTP 加速是锦上添花**：草稿在 CPU，去掉 MTP 仍约 20 t/s。
-- **不加载 mmproj**：加载视觉塔会让纯文本 PP 慢约 12%。
+- **视觉组件默认未安装**：默认纯文本运行；按 5.1 自行放入 Qwen4 mmproj 后自动启用（纯文本 PP 约慢 12%）。
 
 ---
 
@@ -347,6 +409,7 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 8. **内置下载需要系统 `curl`**（Win10 1803+ 自带）；检测不到就提示手动下载，不卡启动。
 9. **中文路径可用，仍建议英文路径**。
 10. **内存带宽是天花板**：想更快只能加带宽（更高频 DDR5 / 双通道双 rank）。
+11. **视觉组件默认不包含**：分发包与自动下载菜单均不提供 mmproj；需要图片理解请按 5.1 自行下载接入。
 
 ---
 
@@ -368,3 +431,11 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 
 **免责声明**：本项目按「现状」提供，不对推理结果准确性、服务稳定性或由此产生的损失负责。
 对外服务请保留密钥鉴权，不要暴露到公网。
+
+---
+
+## 附：关于 Qwen3.6 与历史版本
+
+本文档只介绍当前 **Qwen4-35B-A3B** 版本的部署配置。Qwen3.6 时代的部署参数、GPU 混合卸载方案
+与实测数据已不再适用于当前版本，请查看之前版本：GitHub Releases（**v0.4.0 及更早**）以及
+[`_维护脚本/releases/`](_维护脚本/releases/) 中的历史发布说明。
