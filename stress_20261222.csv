@@ -16,3 +16,15 @@ ladder_tier,T5,ctx=131072 --n-gpu-layers 14 --cpu-moe,251.3,21.35,2678,加载9.6
 ladder_tier,T6,ctx=163840 --n-gpu-layers 0（纯CPU）,236.5,19.25,1310,加载9.6s 启停正常
 ladder_tier,T7,ctx=196608 --n-gpu-layers 0（纯CPU）,236.6,19.15,1438,加载9.6s 启停正常
 soak_tier3,1024tok,连续生成43.8s,48.3,23.90,2726,VRAM波动2MiB/23次采样 零分页
+recheck_gpu_32K,T1,native链路 ub1024,263.7,24.86,2822,启动8.9s TG101.2% PP101.3%
+recheck_gpu_48K,T2,native链路,261.8,24.24,2764,启动8.8s TG100.0% PP100.8%
+recheck_gpu_64K,T3,native链路,261.0,23.62,2822,启动8.6s TG99.8% PP101.2%
+recheck_gpu_96K,T4,native链路,255.9,22.40,2726,启动8.6s TG99.9% PP100.3%
+recheck_gpu_128K,T5,native链路,252.1,21.37,2684,启动8.9s TG100.1% PP100.3%
+recheck_cpu_64K,T3-nogpu,显式纯CPU,237.7,19.24,1142,启动6.0s 对照GPU档TG-18%
+recheck_cpu_160K,T6,自动纯CPU,227.6,19.28,1316,启动6.2s TG100.2%（PP冷热轮差大属噪声）
+recheck_cpu_192K,T7,自动纯CPU,234.6,19.22,1444,启动6.3s TG100.4%
+recheck_soak_64K,T3,1024tok连续生成,48.3,24.23,2772,43.2s无衰减 零分页
+verdict_shallow,ngl40@64K,浅探针1.4K,262.2,25.07,2833,TG+6.1%但为假象（只摸1.7K/64K KV槽位）
+verdict_deep_31,ngl31@64K,53K填满,171.7,11.50,2633,332s灌完 现行预算正确
+verdict_deep_40,ngl40@64K,53K填满,塌方<75,未测出,2911,900s未灌完 WDDM静默分页 不报OOM
