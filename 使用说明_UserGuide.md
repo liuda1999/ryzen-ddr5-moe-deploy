@@ -96,7 +96,8 @@ concrt140.dll             vccorlib140.dll           vcomp140.dll
   （系统自带 `curl`，断点续传）。也可以按
   [`llama.cpp\models\下载模型.md`](llama.cpp/models/下载模型.md)
   或仓库首页 `README.md` 手动下载。GitHub Releases 上的附件也是 `...-no-model.zip`，
-  同样不含模型。
+  同样不含模型。解压后得到统一的 `ryzen-ddr5-moe-deploy-<版本>/` 文件夹，
+  系统自带解压即可；若中文文件名显示乱码，改用 7-Zip / WinRAR。
 
 ---
 

@@ -154,7 +154,7 @@ Get-CimInstance Win32_PhysicalMemory |
 
 ## 四、快速开始
 
-**第 1 步 · 拿包**：到 [Releases](../../releases) 下载 `...-no-model.zip` 解压（建议英文路径）。
+**第 1 步 · 拿包**：到 [Releases](../../releases) 下载 `...-no-model.zip`，解压得到统一文件夹 `ryzen-ddr5-moe-deploy-<版本>/`（建议英文路径；系统自带解压即可，若中文文件名显示乱码请改用 7-Zip / WinRAR）。
 包内含程序与文档，**不含模型**（20.6 GB），也**不含 CUDA 后端**（可选，见下）。
 或 `git clone https://github.com/liuda1999/ryzen-ddr5-moe-deploy.git`。
 

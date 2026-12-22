@@ -9,6 +9,11 @@
 输出：
     <输出目录>\\ryzen-ddr5-moe-deploy-<版本>-no-model.zip
 
+zip 布局（2026-12-22 定）：
+    解压后得到统一顶层目录 ryzen-ddr5-moe-deploy-<版本>/，避免把十几个
+    根级文件直接散落进下载目录。verify_package.py / 清单里的相对路径
+    都以这个顶层目录为根，不受影响。
+
 打进包的内容 = 能直接跑起来的最小集合：
     - 根目录脚本与文档（含 README / LICENSE）
     - _维护脚本\\ 下的活跃工具（不含 _历史补丁 与 __pycache__）
@@ -18,6 +23,7 @@
 不打进包的内容：
     - 模型文件（22 GB+）、构建中间产物、源码树、日志、密钥
     - **CUDA 后端 ggml-cuda.dll**（见 BIN_SKIP）
+    - **依赖 git 仓库 / GitHub 令牌的维护脚本**（见 MAINT_REPO_ONLY）
 
 为什么排除 ggml-cuda.dll（2026-10-15 定）：
     它是可选组件，且本项目编出的那一份只含 sm_61（Pascal）机器码 ——
@@ -25,6 +31,12 @@
     引来误解。公开包维持「零 CUDA 二进制」，需要的人在 README 里按
     「自编 _维护脚本\\build-cuda-backend.bat」或「取官方预编译包」两条路自取。
     启动脚本的 GPU_MODE=auto 在缺这个文件时会自动退回纯 CPU，不影响使用。
+
+为什么排除 MAINT_REPO_ONLY 五个脚本（2026-12-22 定，包审计 P2-6）：
+    check_docs.py / audit_remote.py 依赖 git 仓库（git ls-files / 远端 API），
+    push_via_api.py / pull_via_api.py / publish_release.py 依赖 GitHub 令牌 ——
+    分发包里没有 .git 也没有令牌，用户在解压目录里运行它们必然报错。
+    它们是仓库侧的工程工具，跟着源码仓库走，不跟分发包走。
 """
 import io
 import os
@@ -67,6 +79,16 @@ EXTRA_FILES = [
 # 维护脚本目录里需要跳过的内容
 MAINT_SKIP = {"_历史补丁", "__pycache__", "_旧脚本备份"}
 
+# 只属于源码仓库、不进分发包的维护脚本（文件名精确匹配）。
+# 判据：脚本运行必需 git 仓库或 GitHub 令牌，分发包两者都没有（见文件头）。
+MAINT_REPO_ONLY = {
+    "audit_remote.py",     # 逐文件比对 GitHub 远端树
+    "check_docs.py",       # 用 git ls-files 枚举受管文档
+    "publish_release.py",  # 创建 Release / 上传附件，需令牌
+    "pull_via_api.py",     # 从 GitHub 拉取，需令牌
+    "push_via_api.py",     # 向 GitHub 推送，需令牌
+}
+
 # bin\ 里不打包的文件名（精确匹配，大小写不敏感）
 # ggml-cuda.dll：可选组件，且本地那份只含 sm_61（Pascal）机器码，
 # 放进公开包对其它代际的卡没用。详见文件头说明。
@@ -74,7 +96,10 @@ BIN_SKIP = {"ggml-cuda.dll"}
 
 
 def collect_maint():
-    """收集 _维护脚本 下的活跃文件（递归，跳过历史补丁与缓存）。"""
+    """收集 _维护脚本 下的活跃文件（递归，跳过历史补丁与缓存）。
+
+    MAINT_REPO_ONLY 里的仓库专用脚本不进包，跳过时打印一行说明。
+    """
     out = []
     base = os.path.join(ROOT, "_维护脚本")
     if not os.path.isdir(base):
@@ -83,6 +108,9 @@ def collect_maint():
         dirnames[:] = [d for d in dirnames if d not in MAINT_SKIP]
         for fn in filenames:
             if fn.endswith((".pyc", ".obj", ".exe")):
+                continue
+            if fn in MAINT_REPO_ONLY:
+                print("  [排除] _维护脚本\\%s（仓库专用：需 git/令牌，不进分发包）" % fn)
                 continue
             full = os.path.join(dirpath, fn)
             out.append(os.path.relpath(full, ROOT))
@@ -96,6 +124,9 @@ def main():
     name = "ryzen-ddr5-moe-deploy-%s-no-model.zip" % version
     os.makedirs(outdir, exist_ok=True)
     dst = os.path.join(outdir, name)
+
+    # zip 内统一顶层目录：解压得到一个文件夹而不是一地散件（包审计 P2-5）
+    top = "ryzen-ddr5-moe-deploy-%s" % version
 
     members = []       # (磁盘绝对路径, zip 内路径)
 
@@ -133,7 +164,8 @@ def main():
         for full, arc in members:
             total_raw += os.path.getsize(full)
             # 固定时间戳，保证同样的输入产出同样的包（便于比对）
-            zi = zipfile.ZipInfo(arc, date_time=(2026, 1, 1, 0, 0, 0))
+            zi = zipfile.ZipInfo(top + "/" + arc.replace("\\", "/"),
+                                 date_time=(2026, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = 0o644 << 16
             with open(full, "rb") as f:
@@ -141,6 +173,7 @@ def main():
 
     zsize = os.path.getsize(dst)
     print("已生成: %s" % dst)
+    print("  顶层目录: %s/" % top)
     print("  文件数 : %d" % len(members))
     print("  原始   : %.1f MB" % (total_raw / 1024 / 1024))
     print("  压缩后 : %.1f MB" % (zsize / 1024 / 1024))
