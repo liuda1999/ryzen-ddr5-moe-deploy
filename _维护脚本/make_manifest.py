@@ -39,6 +39,7 @@ ROOT_OPTIONAL = [
 ]
 DIR_REQUIRED = [
     os.path.join("llama.cpp", "build-zen5", "bin"),
+    os.path.join("_维护脚本", "bin"),        # gpu_probe.exe（原生启动辅助器）
 ]
 EXCLUDED = [
     "llama.cpp 下的源码目录（src / ggml / tools / examples / docs 等）—— 运行不需要",

@@ -168,6 +168,27 @@ set "MMPROJ=%ROOT%llama.cpp\models\mmproj-BF16.gguf"
 
 set "SERVER_EXE=%BIN_DIR%\llama-server.exe"
 
+REM ------------------------------------------------------------
+REM Native launcher helper (2026-12-22): a tiny MSVC-built exe that
+REM replaces slow subprocess chains on the launch path:
+REM   launch     = detached CreateProcess, returns PID directly
+REM                (was: powershell + WScript.Shell wrapper, then a
+REM                Get-Process poll loop, one spawn per second)
+REM   wait-ready = in-process 250 ms /health poll + pid-alive check
+REM                + incremental log OOM scan
+REM                (was: curl + tasklist spawned every 5 s)
+REM VRAM sampling (GPU_OTHER_MIB / wait-free / audit) intentionally
+REM stays on nvidia-smi: NVML "used" differs from nvidia-smi by about
+REM 110 MiB (driver reservation accounting), which would shift the
+REM calibrated budget and the 600 MiB hint. Keep one measurement truth.
+REM If the exe is missing everything falls back to the legacy path,
+REM byte-for-byte identical behavior to previous versions.
+set "GPU_PROBE_EXE=%ROOT%_维护脚本\bin\gpu_probe.exe"
+
+set "PROBE_NATIVE=0"
+
+if exist "%GPU_PROBE_EXE%" set "PROBE_NATIVE=1"
+
 set "LOG_DIR=%ROOT%logs"
 
 set "PID_FILE=%LOG_DIR%\server.pid"
@@ -241,6 +262,19 @@ REM         ub 2048 → PP4K 680.5（+46%）/ PP16K 550.6（+39%）/ decode 45.5
 REM       故 8 GB 及以上用 2048。注意：compute 缓冲从 660 涨到 914 MiB，
 REM       GPU_FIXED_MIB 必须同步上调（见 :BUILD_GPU_ARGS 里的分带覆盖），否则层数会算多 → 越界分页。
 set "UB=1024"
+
+REM   3~6 GB 卡的 UB 下探实测（2026-12-22，GTX 1060 3GB / 64K 档 / 30 层 --cpu-moe，
+REM     Strata 混合调度建议「小显存混合档用 chunk 512」的证伪实验，3 轮取中位）：
+REM     ub 1024 → PP 258.7 t/s / TG 23.37 / 显存峰值 2801 MiB
+REM     ub  512 → PP 205.8（-20%）/ TG 23.59 / 峰值 2665
+REM     ub  256 → PP 135.1（-48%）/ TG 23.39 / 峰值 2611
+REM     threads-batch 32/24 对 PP/TG 均无影响（±1% 噪声内）。
+REM     结论：本版 llama.cpp 的 op-offload 是「每个 ubatch 把专家张量整批过一次 PCIe」，
+REM     ub 越小搬运次数越多，prefill 越慢；decode 是 CPU 侧带宽瓶颈，与 ub/tb 无关。
+REM     Strata 的「小 chunk 省专家槽位」适用于它的常驻专家缓存引擎，不适用于本流式路径。
+REM     深上下文（60K 填满）对照：30层@ub1024 TG 11.32、34层@ub512 11.89（+5% 但 PP -20%、
+REM     峰值 2824）、32层@ub512 11.12（比 30 层还慢）—— 30 层以上层数收益饱和，进噪声区。
+REM     故 3~6 GB 保持 1024 不变，不要向下调。
 
 REM   FA = Flash Attention（on / off / auto）。本机实测对预填充的贡献在噪声内（175.7 vs 177.9），
 REM        主要价值是省 KV 显存；现代卡可能更明显。老架构/头维度不支持导致加载失败时改成 off。
@@ -332,6 +366,26 @@ set "GPU_OPOFFLOAD=on"
 REM   GPU_MOE_CACHE_MIB：专家 LRU 显存缓存。实测是负收益（E=2+2 GiB：decode 41.5 → 37.3；
 REM     E=0+3 GiB：42.0 → 39.2），每 token 的缓存命中省下的算力抵不过 PCIe 搬权重。默认关。
 set "GPU_MOE_CACHE_MIB=0"
+
+REM   GPU_AUTO_SHRINK：启动期显存不足自愈（0.3.11 新增）。调度策略参考 Niko1221/Strata
+REM     （MIT，github.com/Niko1221/Strata）的「显存弹性」思想：显存不够时收缩的首先是
+REM     专家权重（每层约 500 MiB，收益最大），每 token 必读的稠密权重与 KV 不轻易动；
+REM     加载失败就按新参数重载，而不是把失败丢给用户。
+REM     1 = llama-server 因 CUDA OOM 崩溃时自动降级重试：专家层 -1 → 非专家层
+REM         -GPU_RETRY_STEP_LAYER → 退纯 CPU，最多 GPU_RETRY_MAX 次；
+REM     0 = 关闭自愈，保持旧行为（报错退出，手动改 GPU_MODE=manual / nogpu）。
+REM     只对 GPU_MODE=auto 生效；manual 是用户显式指定的层分配，不自动改。
+set "GPU_AUTO_SHRINK=1"
+
+set "GPU_RETRY_MAX=6"          REM 自愈重试上限（次）。专家 8 层 + 40 层足够走满整个阶梯
+
+set "GPU_RETRY_STEP_LAYER=4"   REM 专家层用尽后，非专家层每级减多少层（每层约 40 MiB）
+
+REM   GPU_WAIT_FREE_SEC：auto 模式下探测到「其它程序占用显存偏高、空闲不足门槛」时，
+REM     最多等这么多秒让驱动把刚释放的显存收回来（每 2 秒采样一次），0 = 不等待。
+REM     对应 Strata 加载时的 min-free 等待：等不到就按最后一次采样继续，绝不硬挤。
+REM     显存本来就够时零等待；刚关游戏/浏览器立刻启动的场景能多抢回几层。
+set "GPU_WAIT_FREE_SEC=8"
 
 REM 线程数取物理核数 16（9950X = 16 核 / 32 线程），全档位统一。
 REM 依据（2026-10-22 实测，RTX 2070 8G / 96K / E=8，手册 C 组）：
@@ -661,6 +715,8 @@ set "GPU_LOG_STAMP=%CUR_TIME%"
 
 call :SHOW_GPU_ACTUAL
 
+call :SHOW_VRAM_AUDIT
+
 call :SHOW_ADDR
 
 echo ============================================================
@@ -798,6 +854,8 @@ set "GPU_ARGS=%CUR_GPU_ARGS%"
 set "GPU_LOG_STAMP=%CUR_TIME%"
 
 call :SHOW_GPU_ACTUAL
+
+call :SHOW_VRAM_AUDIT
 
 call :SHOW_ADDR
 
@@ -1119,6 +1177,10 @@ REM GPU 探测与参数组装：不可用时会自动退回纯 CPU，不阻断�
 call :GPU_PROBE
 
 call :BUILD_GPU_ARGS
+
+REM 自愈重试计数：本窗口内已自动降级的次数（显存不足自愈见 :GPU_MAYBE_RETRY）
+
+set "LAUNCH_N=0"
 REM 启动前最后一次交互询问：是否轮换访问密钥（默认沿用）
 call :ASK_KEY
 
@@ -1141,6 +1203,16 @@ echo ============================================================
 echo.
 
 
+
+REM ============================================================
+
+REM  启动尝试入口：显存不足自愈（:GPU_MAYBE_RETRY）会带新参数回到这里。
+
+REM  每次尝试都用新的日志时间戳 —— 失败与成功的日志各留各的，方便对比。
+
+REM ============================================================
+
+:LAUNCH_TRY
 
 set "TT=%time: =0%"
 
@@ -1224,9 +1296,59 @@ set "MMPROJ_OFF_PS="
 
 if defined MMPROJ_PS if /i "%MMPROJ_OFFLOAD%"=="host" set "MMPROJ_OFF_PS=' --no-mmproj-offload' +"
 
-powershell -NoProfile -Command "$q=[char]34; $c='cmd /c ' + $q + $q + '%SERVER_EXE%' + $q + ' --model ' + $q + '%MODEL%' + $q + %MMPROJ_PS% %MMPROJ_OFF_PS% ' --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% < nul > ' + $q + '%LOG_FILE%' + $q + ' 2>&1' + $q; (New-Object -ComObject WScript.Shell).Run($c, 0, $false)"
+REM ------------------------------------------------------------
+REM Native fast path: launch via gpu_probe.exe (CreateProcess, detached,
+REM stdin=NUL, stdout/stderr redirected to the log by handles), get the
+REM PID in one step. Server args and mmproj/offload conditions are
+REM identical to the powershell path below.
+if "%PROBE_NATIVE%"=="0" goto :LAUNCH_POWERSHELL
+
+set "LAUNCH_CMD=%SERVER_EXE% --model %MODEL%"
+
+set "NAT_MMPROJ=0"
+
+if exist "%MMPROJ%" if not "%MMPROJ_SW%"=="off" if not "%BGA_MMPROJ_AUTOOFF%"=="1" set "NAT_MMPROJ=1"
+
+if "%NAT_MMPROJ%"=="1" set "LAUNCH_CMD=%LAUNCH_CMD% --mmproj %MMPROJ%"
+
+if "%NAT_MMPROJ%"=="1" if /i "%MMPROJ_OFFLOAD%"=="host" set "LAUNCH_CMD=%LAUNCH_CMD% --no-mmproj-offload"
+
+set "LAUNCH_CMD=%LAUNCH_CMD% --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS%"
+
+set "SRV_PID="
+
+REM 路径在本项目全部不含空格，for /f 反引号里一律不加引号 —— 带引号会被
+REM cmd /c 的首尾引号剥离规则破坏（「文件名、目录名或卷标语法不正确」），
+REM 与上方 curl 行同款做法。
+for /f "usebackq delims=" %%a in (`%GPU_PROBE_EXE% launch --log %LOG_FILE% -- %LAUNCH_CMD% 2^>nul`) do set "SRV_PID=%%a"
+
+if defined SRV_PID goto :LAUNCH_PID_OK
+
+call :GPU_MAYBE_RETRY "进程未能启动（原生 CreateProcess 失败）"
+
+if "%RETRY_GO%"=="1" goto :LAUNCH_TRY
+
+echo [错误/ERROR] 进程启动失败，请查看日志 / process failed to start, check the log：
+
+echo        %LOG_FILE%
+
+if exist "%LOG_FILE%" powershell -NoProfile -Command "Get-Content -LiteralPath '%LOG_FILE%' -Tail 25"
+
+pause
+
+exit /b 1
+
+:LAUNCH_PID_OK
+
+goto :LAUNCH_LAUNCHED
+
+:LAUNCH_POWERSHELL
+
+powershell -NoProfile -Command "$q=[char]34; $c='cmd /c ' + $q + $q + '%SERVER_EXE%' + $q + ' --model ' + $q + '%MODEL%' + $q + %MMPROJ_PS% %MMPROJ_OFF_PS% ' --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% < nul > ' + $q + '%LOG_FILE%' + $q + ' 2>&1' + $q; (New-Object -ComObject WScript.Shell).Run($c, 0, $false) | Out-Null"
 
 
+
+:LAUNCH_LAUNCHED
 
 echo [信息/INFO] 正在加载/Loading %MODEL_GB% GB 模型到内存，请稍候 / usually 30~90 s ...
 
@@ -1235,6 +1357,10 @@ echo [信息/INFO] 日志/LOG：%LOG_FILE%
 echo.
 
 
+
+REM 原生路径已在上面拿到 PID，直接跳过轮询
+
+if "%PROBE_NATIVE%"=="1" goto :GOT_PID
 
 REM 等待进程出现，取得 PID
 
@@ -1252,21 +1378,25 @@ if defined SRV_PID goto :GOT_PID
 
 set /a GOT+=1
 
-if %GOT% GEQ 20 (
+if %GOT% LSS 20 goto :WAIT_PID
 
-  echo [错误/ERROR] 进程启动失败或已退出，请查看日志 / process failed to start, check the log：
+REM 20 秒没见到进程 = 它在加载早期就崩了（典型：CUDA 显存不足）。
 
-  echo        %LOG_FILE%
+REM 先走一次自愈判定，能降级就带新参数重来；不能降级再按错误退出。
 
-  if exist "%LOG_FILE%" powershell -NoProfile -Command "Get-Content -LiteralPath '%LOG_FILE%' -Tail 25"
+call :GPU_MAYBE_RETRY "服务进程未能启动（20 秒内未出现）"
 
-  pause
+if "%RETRY_GO%"=="1" goto :LAUNCH_TRY
 
-  exit /b 1
+echo [错误/ERROR] 进程启动失败或已退出，请查看日志 / process failed to start, check the log：
 
-)
+echo        %LOG_FILE%
 
-goto :WAIT_PID
+if exist "%LOG_FILE%" powershell -NoProfile -Command "Get-Content -LiteralPath '%LOG_FILE%' -Tail 25"
+
+pause
+
+exit /b 1
 
 
 
@@ -1284,6 +1414,8 @@ set /a TICK=0
 
 :WAIT_READY
 
+if "%PROBE_NATIVE%"=="1" goto :WR_NATIVE
+
 ping -n 6 127.0.0.1 >nul
 
 set /a SEC+=5
@@ -1291,6 +1423,14 @@ set /a SEC+=5
 call :HEALTH_OK
 
 if "%READY%"=="1" goto :READY_OK
+
+REM 进程死了就不必干等到超时：OOM 崩溃基本都发生在加载阶段的前 30~90 秒，
+
+REM 轮询 /health 时顺带查一次进程还在不在，死了立刻走失败分支。
+
+call :SRV_ALIVE
+
+if "%ALIVE%"=="0" goto :READY_DEAD
 
 if %SEC% GEQ %READY_TIMEOUT% goto :READY_TIMEOUT
 
@@ -1303,6 +1443,190 @@ set "TICK=0"
 echo        ... 已等待/waited %SEC% 秒/s（模型加载中/loading model）
 
 goto :WAIT_READY
+
+
+
+REM ------------------------------------------------------------
+REM Native fast path: one process does the whole wait -- poll /health
+REM every 250 ms, check pid-alive, scan the log incrementally for OOM
+REM signatures. Crash detection granularity drops from 5 s ticks to
+REM 250 ms. WAIT n lines on stderr act as progress; the last stdout
+REM line (RESULT xx) decides the branch.
+:WR_NATIVE
+
+set "WR_STATE="
+
+for /f "usebackq delims=" %%a in (`%GPU_PROBE_EXE% wait-ready --port %PORT% --pid %SRV_PID% --timeout %READY_TIMEOUT% --progress 15 --log %LOG_FILE%`) do set "WR_STATE=%%a"
+
+if "%WR_STATE%"=="RESULT READY" goto :READY_OK
+
+if "%WR_STATE%"=="RESULT DEAD_OOM" goto :READY_DEAD
+
+if "%WR_STATE%"=="RESULT DEAD" goto :READY_DEAD
+
+goto :READY_TIMEOUT
+
+:READY_DEAD
+
+call :GPU_MAYBE_RETRY "服务进程在加载阶段退出"
+
+if "%RETRY_GO%"=="1" goto :LAUNCH_TRY
+
+echo.
+
+echo [错误/ERROR] 服务进程已退出（加载失败），请查看日志 / process exited during load, check the log：
+
+echo        %LOG_FILE%
+
+if exist "%LOG_FILE%" powershell -NoProfile -Command "Get-Content -LiteralPath '%LOG_FILE%' -Tail 25"
+
+pause
+
+exit /b 1
+
+
+
+REM ============================================================
+
+REM  子程序：服务进程是否还活着（出参 ALIVE=1/0）
+
+REM
+
+REM  查询本身失败（powershell 不在 / 输出为空）时按 1 处理：把「探测命令
+
+REM  没跑成」误判成「进程崩溃」会引发一轮不必要的降级重试；崩溃检测宁可
+
+REM  晚一步（还有 READY_TIMEOUT 超时兜底），不可误报。
+
+REM ============================================================
+
+:SRV_ALIVE
+
+set "ALIVE=1"
+
+for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "if(Get-Process -Id %SRV_PID% -ErrorAction SilentlyContinue){'1'}else{'0'}"`) do set "ALIVE=%%a"
+
+exit /b 0
+
+
+
+REM ============================================================
+
+REM  子程序：显存不足自愈（调度策略参考 Niko1221/Strata，MIT）
+
+REM
+
+REM  入参 %1 = 失败现象描述。按顺序做三件事：
+
+REM    1) 只对「GPU_MODE=auto 且真的上了 GPU」生效 —— off 没有显存可省，
+
+REM       manual 是用户显式指定的层分配，都不自动改；参数已是纯 CPU 的
+
+REM       （退无可退）也不重试；
+
+REM    2) 在本次日志里找 CUDA 显存不足的特征串（均为 ASCII，GBK 日志里
+
+REM       原样匹配）：out of memory / failed to allocate / cudaMalloc /
+
+REM       CUDA error / insufficient / not enough memory；
+
+REM    3) 命中则按阶梯收缩并重拼参数：专家层 -1（每层约 500 MiB，收益
+
+REM       最大）→ 非专家层 -GPU_RETRY_STEP_LAYER（每层约 40 MiB）→ 层数
+
+REM       不足 8 层或已到底时退纯 CPU。只收缩「可收缩的部分」，KV 精度
+
+REM       与档位不变 —— 对应 Strata「显存弹性」里只动专家缓存的原则。
+
+REM
+
+REM  出参 RETRY_GO=1：调用方带新参数回到 :LAUNCH_TRY 重新启动。
+
+REM ============================================================
+
+:GPU_MAYBE_RETRY
+
+set "RETRY_GO=0"
+
+if not "%GPU_AUTO_SHRINK%"=="1" exit /b 0
+
+if /i not "%GPU_MODE%"=="auto" exit /b 0
+
+if "%GPU_AVAILABLE%"=="1" goto :GMR_HAVE
+
+exit /b 0
+
+:GMR_HAVE
+
+if "%GPU_ARGS%"=="--n-gpu-layers 0" exit /b 0
+
+set /a LAUNCH_N+=1
+
+if %LAUNCH_N% GTR %GPU_RETRY_MAX% exit /b 0
+
+set "GMR_HIT="
+
+if exist "%LOG_FILE%" for /f "usebackq delims=" %%a in (`findstr /i /c:"out of memory" /c:"failed to allocate" /c:"cudaMalloc" /c:"CUDA error" /c:"insufficient" /c:"not enough memory" "%LOG_FILE%" 2^>nul`) do set "GMR_HIT=%%a"
+
+if not defined GMR_HIT exit /b 0
+
+if not defined BGA_EXPERT_GPU set /a BGA_EXPERT_GPU=0
+
+if %BGA_EXPERT_GPU% GTR 0 goto :GMR_STEP_EXPERT
+
+if %BGA_N% GTR 8 goto :GMR_STEP_LAYER
+
+goto :GMR_STEP_CPU
+
+:GMR_STEP_EXPERT
+
+set /a BGA_EXPERT_GPU=%BGA_EXPERT_GPU%-1
+
+set "GMR_ACT=专家上显存层数减 1（腾回约 500 MiB 显存）"
+
+goto :GMR_REBUILD
+
+:GMR_STEP_LAYER
+
+set /a BGA_N=%BGA_N%-%GPU_RETRY_STEP_LAYER%
+
+set "GMR_ACT=非专家层数减 %GPU_RETRY_STEP_LAYER% 层（腾回约 %GPU_RETRY_STEP_LAYER%0 MiB 显存）"
+
+if %BGA_N% GEQ 8 goto :GMR_REBUILD
+
+set /a BGA_N=0
+
+set /a BGA_EXPERT_GPU=0
+
+set "GMR_ACT=层数已低于 8 层下限，直接退回纯 CPU"
+
+goto :GMR_REBUILD
+
+:GMR_STEP_CPU
+
+set /a BGA_N=0
+
+set /a BGA_EXPERT_GPU=0
+
+set "GMR_ACT=层分配已到地板，退回纯 CPU"
+
+:GMR_REBUILD
+
+call :BGA_REBUILD_ARGS
+
+set "RETRY_GO=1"
+
+echo.
+
+echo   [自动降级/SHRINK 第 %LAUNCH_N%/%GPU_RETRY_MAX% 次] %~1，日志检出显存不足特征 / VRAM OOM detected in log
+
+echo        本次调整/ADJUST：%GMR_ACT%
+
+echo        新参数/NEW ARGS：%GPU_ARGS%
+
+echo.
+
+exit /b 0
 
 
 
@@ -1366,7 +1690,7 @@ call :GET_LAN_IP
 
 call :LOAD_KEY
 
->"%PID_FILE%" echo %SRV_PID%^|%TIER%^|%CTX%^|%THREADS%^|%STAMP%^|%THINK%^|%GPU_MODE%^|%GPU_ARGS%
+>"%PID_FILE%" echo %SRV_PID%^|%TIER%^|%CTX%^|%THREADS%^|%STAMP%^|%THINK%^|%GPU_MODE%^|%GPU_ARGS%^|%BGA_USED_CAP%
 
 echo.
 
@@ -2413,7 +2737,7 @@ set "CUR_TIER_NAME=未知档位"
 
 if not exist "%PID_FILE%" exit /b 0
 
-for /f "usebackq tokens=1-8 delims=|" %%a in ("%PID_FILE%") do (
+for /f "usebackq tokens=1-9 delims=|" %%a in ("%PID_FILE%") do (
 
   set "CUR_PID=%%a"
 
@@ -2430,6 +2754,8 @@ for /f "usebackq tokens=1-8 delims=|" %%a in ("%PID_FILE%") do (
   set "CUR_GPU=%%g"
 
   set "CUR_GPU_ARGS=%%h"
+
+  set "CUR_BUDGET=%%i"
 
 )
 
@@ -2686,6 +3012,16 @@ set "GPU_OTHER_NOTE="
 
 if %GPU_OTHER_MIB% GTR 600 set "GPU_OTHER_NOTE=其它程序已占用 %GPU_OTHER_MIB% MiB 显存，建议先关掉浏览器/视频/游戏再启动 / %GPU_OTHER_MIB% MiB VRAM is held by other apps: close browsers/video/games first"
 
+REM 显存被其它程序占着、空闲又不足门槛 → 先等一会让驱动把刚释放的显存收回来，
+REM 再按最新采样继续（对应 Strata 加载时的 min-free 等待：等不到也不硬挤）。
+REM 只在 auto 模式等待；显存本来就够时这个子程序第一行就退出，零等待。
+if not "%GPU_WAIT_FREE_SEC%"=="0" call :GPU_WAIT_FREE
+
+REM 等待可能改变了占用采样，提示文案按最新值重新生成
+set "GPU_OTHER_NOTE="
+
+if %GPU_OTHER_MIB% GTR 600 set "GPU_OTHER_NOTE=其它程序已占用 %GPU_OTHER_MIB% MiB 显存，建议先关掉浏览器/视频/游戏再启动 / %GPU_OTHER_MIB% MiB VRAM is held by other apps: close browsers/video/games first"
+
 set "GPU_AVAILABLE=1"
 
 exit /b 0
@@ -2818,6 +3154,68 @@ exit /b 0
 
 REM ============================================================
 
+REM  子程序：等待其它程序释放显存（借鉴 Strata 加载时的 min-free 等待）
+
+REM
+
+REM  触发条件（三者同时满足才等，否则第一行就退出，零等待）：
+
+REM    GPU_MODE=auto ＋ 其它程序占用 > 600 MiB ＋ 空闲显存 < 门槛
+
+REM  做法：每 2 秒重新采样一次 nvidia-smi（used / free），任一次「占用回落
+
+REM  到提示线以下」或「空闲够到门槛」就立刻用新值继续；等满
+
+REM  GPU_WAIT_FREE_SEC 仍不够也照常返回 —— 后续预算按最后一次采样值算，
+
+REM  绝不硬挤。刚关游戏/浏览器立刻启动的场景，这几秒能多抢回好几层。
+
+REM ============================================================
+
+:GPU_WAIT_FREE
+
+if /i not "%GPU_MODE%"=="auto" exit /b 0
+
+if %GPU_OTHER_MIB% LEQ 600 exit /b 0
+
+if %GPU_FREE_MIB% GEQ %GPU_MIN_FREE_MIB% exit /b 0
+
+set /a GWF_LEFT=%GPU_WAIT_FREE_SEC%
+
+echo   [等待/WAIT] 其它程序占用 %GPU_OTHER_MIB% MiB、空闲 %GPU_FREE_MIB% MiB（门槛 %GPU_MIN_FREE_MIB% MiB），最多再等 %GWF_LEFT% 秒 ...
+
+:GWF_LOOP
+
+if %GWF_LEFT% LEQ 0 goto :GWF_DONE
+
+ping -n 3 127.0.0.1 >nul
+
+set /a GWF_LEFT=%GWF_LEFT%-2
+
+for /f "usebackq tokens=1-2 delims=, " %%a in (`"nvidia-smi --query-gpu=memory.used,memory.free --format=csv,noheader,nounits" 2^>nul`) do (
+
+  set "GPU_OTHER_MIB=%%a"
+
+  set "GPU_FREE_MIB=%%b"
+
+)
+
+if %GPU_OTHER_MIB% LEQ 600 goto :GWF_DONE
+
+if %GPU_FREE_MIB% GEQ %GPU_MIN_FREE_MIB% goto :GWF_DONE
+
+goto :GWF_LOOP
+
+:GWF_DONE
+
+if %GPU_OTHER_MIB% GTR 600 echo   [等待/WAIT] 等待结束：占用仍为 %GPU_OTHER_MIB% MiB，按当前显存继续 / still held, continuing with current VRAM
+
+exit /b 0
+
+
+
+REM ============================================================
+
 REM  子程序：按模式组装 GPU 参数
 
 REM
@@ -2848,6 +3246,8 @@ if /i "%GPU_MODE%"=="off" (
 
   set "GPU_STRATEGY=纯 CPU（GPU_MODE=off，已手动关闭）"
 
+  set "BGA_USED_CAP=0"
+
   exit /b 0
 
 )
@@ -2856,11 +3256,19 @@ if "%GPU_AVAILABLE%"=="1" goto :BGA_HAVE
 
 set "GPU_STRATEGY=纯 CPU（已请求 GPU 但不可用，已自动退回）"
 
+set "BGA_USED_CAP=0"
+
 exit /b 0
 
 
 
 :BGA_HAVE
+
+REM 记住档位线程数：显存不足自愈若一路退回纯 CPU，要把它恢复回来
+
+REM （GPU 模式下 THREADS 会被换成 GPU_THREADS，见下方「真的上了 GPU」分支）。
+
+set "BGA_TIER_THREADS=%THREADS%"
 
 if /i "%GPU_MODE%"=="manual" goto :BGA_MANUAL
 
@@ -3072,6 +3480,11 @@ REM   「同 CPU / DDR5 下，显存越大 token 越快」的着力点。
 call :BGA_MOE_CALC
 
 set "BGA_MOE_ARG=--cpu-moe"
+
+REM 显存对账上限：本次预算下「显存 used 的合理天花板」= 总量 - 安全垫。
+REM 写进 PID 文件，status 时拿 nvidia-smi 的实测值来对——被其它程序挤压
+REM （WDDM 分页、速度骤降）时用户能第一时间看到原因，而不是只觉得「变慢了」。
+set /a BGA_USED_CAP=%GPU_TOTAL_MIB% - %GPU_SAFETY_MIB%
 
 if %BGA_NCMOE% LSS %GPU_NLAYER% set "BGA_MOE_ARG=--n-cpu-moe %BGA_NCMOE%"
 
@@ -3294,6 +3707,8 @@ exit /b 0
 REM 两种退回纯 CPU 的原因要分开说，否则用户会被引到错误的方向：
 REM   1) 本档位上下文太大，KV 把显存吃到只剩几层权重 -> 该换更小的档位；
 REM   2) 空闲显存本身就不够门槛 -> 该关掉占显存的程序，或本机不适合用 GPU。
+set "BGA_USED_CAP=0"
+
 if defined BGA_LOW_LAYERS goto :BGA_SMALL_LOW
 
 set "GPU_STRATEGY=纯 CPU（空闲显存 %GPU_FREE_MIB% MiB，不足门槛 %GPU_MIN_FREE_MIB% MiB）"
@@ -3312,9 +3727,75 @@ exit /b 0
 
 
 
+REM ============================================================
+
+REM  子程序：按（可能已被降级调整过的）BGA_N / BGA_EXPERT_GPU 重新拼 GPU_ARGS
+
+REM
+
+REM  供显存不足自愈重试使用：每次重试只改这两个数，其余开关原样保留。
+
+REM  拼装口径与 :BUILD_GPU_ARGS 末段逐字一致（含 "--parallel 1" 字面量）——
+
+REM  check_budget 的表格裁剪和参数一致性检查都依赖这个格式。
+
+REM  入参（环境里）：BGA_N / BGA_EXPERT_GPU / BGA_KVQ / GPU_NLAYER /
+
+REM    GPU_MOE_CACHE_MIB / GPU_OPOFFLOAD / GPU_LOADMODE / BGA_TIER_THREADS。
+
+REM  出参：GPU_ARGS / BGA_NCMOE / THREADS（退纯 CPU 时恢复档位线程数）。
+
+REM ============================================================
+
+:BGA_REBUILD_ARGS
+
+if %BGA_N% LEQ 0 goto :BRA_CPU
+
+set /a BGA_NCMOE=%GPU_NLAYER% - %BGA_EXPERT_GPU%
+
+if %BGA_NCMOE% LSS 0 set /a BGA_NCMOE=0
+
+set "BGA_MOE_ARG=--cpu-moe"
+
+if %BGA_NCMOE% LSS %GPU_NLAYER% set "BGA_MOE_ARG=--n-cpu-moe %BGA_NCMOE%"
+
+if %BGA_NCMOE% LEQ 0 set "BGA_MOE_ARG="
+
+set "BGA_OPOFF_ARG="
+
+if /i "%GPU_OPOFFLOAD%"=="off" set "BGA_OPOFF_ARG=--no-op-offload"
+
+set "BGA_LOADMODE_ARG="
+
+if /i "%GPU_LOADMODE%"=="none" set "BGA_LOADMODE_ARG=--load-mode none"
+
+set "BGA_MCACHE_ARG="
+
+if %GPU_MOE_CACHE_MIB% GTR 0 set "BGA_MCACHE_ARG=--moe-cache-mib %GPU_MOE_CACHE_MIB%"
+
+set "GPU_ARGS=--n-gpu-layers %BGA_N% %BGA_MOE_ARG% --parallel 1 %BGA_KVQ% %BGA_OPOFF_ARG% %BGA_LOADMODE_ARG% %BGA_MCACHE_ARG%"
+
+set "GPU_STRATEGY=非专家权重上显存（%BGA_N%/%GPU_NLAYER% 层），专家上显存 %BGA_EXPERT_GPU% 层 + 留内存 %BGA_NCMOE% 层（显存不足自动降级后）"
+
+exit /b 0
+
+:BRA_CPU
+
+set "GPU_ARGS=--n-gpu-layers 0"
+
+set "GPU_STRATEGY=纯 CPU（显存不足自动降级：层分配已到地板）"
+
+if defined BGA_TIER_THREADS set "THREADS=%BGA_TIER_THREADS%"
+
+exit /b 0
+
+
+
 :BGA_MANUAL
 
 REM ---------- manual ----------
+
+set "BGA_USED_CAP=0"
 
 set "GPU_ARGS="
 
@@ -3479,6 +3960,52 @@ exit /b 0
 set "GCLAUSE=%GCLAUSE:*load_tensors: =%"
 
 echo   GPU 层分配/LAYERS %GCLAUSE%
+
+exit /b 0
+
+
+
+REM ============================================================
+
+REM  子程序：显存对账（status / 运行中菜单；对账理念参考 Niko1221/Strata）
+
+REM
+
+REM  把启动时记录的「used 上限」（PID 文件第 9 字段 = 显存总量 - 安全垫）
+
+REM  与 nvidia-smi 实测值对比：超出即说明有别的程序挤进了显存，llama 的页
+
+REM  正在被 WDDM 分页到系统内存 —— 生成速度骤降但服务不报错，用户只会
+
+REM  觉得「变慢了」。这里把原因直接摆出来。
+
+REM  旧状态文件没有第 9 字段 / 没有 nvidia-smi / 本次为纯 CPU（上限记 0）
+
+REM  时都静默跳过，status 输出与旧版完全一致。
+
+REM ============================================================
+
+:SHOW_VRAM_AUDIT
+
+if not defined CUR_BUDGET exit /b 0
+
+if "%CUR_BUDGET%"=="0" exit /b 0
+
+set "VA_USED="
+
+for /f "usebackq tokens=1 delims=, " %%a in (`"nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits" 2^>nul`) do set "VA_USED=%%a"
+
+if not defined VA_USED exit /b 0
+
+set /a VA_DIFF=%VA_USED% - %CUR_BUDGET%
+
+if %VA_DIFF% LEQ 0 echo   显存对账/VRAM   used %VA_USED% / 上限 %CUR_BUDGET% MiB —— 正常，无挤压 / within budget
+
+if %VA_DIFF% GTR 0 echo   ^[注意/NOTE^] 显存对账/VRAM：实测 used %VA_USED% MiB 已超预算上限 %CUR_BUDGET% MiB（超 %VA_DIFF% MiB）
+
+if %VA_DIFF% GTR 0 echo        说明：有其它程序挤进显存，llama 的页正在被 WDDM 分页到内存，生成速度会明显骤降。
+
+if %VA_DIFF% GTR 0 echo        建议：关闭占用显存的程序后 restart / close VRAM-heavy apps, then restart.
 
 exit /b 0
 

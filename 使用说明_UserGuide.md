@@ -96,7 +96,8 @@ concrt140.dll             vccorlib140.dll           vcomp140.dll
   （系统自带 `curl`，断点续传）。也可以按
   [`llama.cpp\models\下载模型.md`](llama.cpp/models/下载模型.md)
   或仓库首页 `README.md` 手动下载。GitHub Releases 上的附件也是 `...-no-model.zip`，
-  同样不含模型。
+  同样不含模型。解压后得到统一的 `ryzen-ddr5-moe-deploy-<版本>/` 文件夹，
+  系统自带解压即可；若中文文件名显示乱码，改用 7-Zip / WinRAR。
 
 ---
 
@@ -365,6 +366,9 @@ llm-cpp\
     ├── build-zen5\bin\            ← 可执行文件 + 全部依赖 DLL（33 MB）
     └── models\                    ← 模型文件（20.82 GB + 0.84 GB；首次启动可自动下载）
 ```
+> **原生启动辅助器（可选，随包附带）**：`_维护脚本\bin\gpu_probe.exe`（源码 `_维护脚本\native\gpu_probe.c`，用 `_维护脚本\build_gpu_probe.bat` 重新编译，需 VS2022）。
+> 在场时启动器用它完成后台启动、PID 获取与就绪等待（进程内 250 ms 轮询 + 加载期崩溃检测，替代反复拉起 powershell / curl），实测启动就绪从 9.5 s 提速到 8.6 s；
+> 文件缺失时启动器自动逐字回退旧路径，功能不受影响。显存采样保持 nvidia-smi 口径（与 NVML 的 used 计入方式相差约 110 MiB，详见参数阶梯手册 §0.3.6）。
 
 ---
 

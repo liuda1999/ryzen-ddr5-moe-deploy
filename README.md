@@ -24,7 +24,7 @@
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与调优结论)
 [![Backend](https://img.shields.io/badge/backend-llama.cpp%20CUDA%2FCPU-green)](https://github.com/ggml-org/llama.cpp)
 [![Goal](https://img.shields.io/badge/goal-40%2B%20token%2Fs-success)](#六档位速查)
-[![Release](https://img.shields.io/badge/release-0.3.10-orange)](../../releases)
+[![Release](https://img.shields.io/badge/release-0.3.11-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
@@ -33,7 +33,7 @@
 
 ---
 
-> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.10）都写在
+> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.11）都写在
 > [`Releases`](../../releases) 里；本文只讲**当前版本怎么用、为什么这么设计**。
 
 ---
@@ -154,7 +154,7 @@ Get-CimInstance Win32_PhysicalMemory |
 
 ## 四、快速开始
 
-**第 1 步 · 拿包**：到 [Releases](../../releases) 下载 `...-no-model.zip` 解压（建议英文路径）。
+**第 1 步 · 拿包**：到 [Releases](../../releases) 下载 `...-no-model.zip`，解压得到统一文件夹 `ryzen-ddr5-moe-deploy-<版本>/`（建议英文路径；系统自带解压即可，若中文文件名显示乱码请改用 7-Zip / WinRAR）。
 包内含程序与文档，**不含模型**（20.6 GB），也**不含 CUDA 后端**（可选，见下）。
 或 `git clone https://github.com/liuda1999/ryzen-ddr5-moe-deploy.git`。
 
@@ -366,6 +366,8 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 **第三方组件**：[llama.cpp](https://github.com/ggml-org/llama.cpp)（**MIT**，本仓库 `llama.cpp\`
 为其源码快照与编译产物，**该部分可依 MIT 含商业使用**）；VC143 CRT / OpenMP 运行时（可再分发）；
 **模型权重不在本仓库**，许可见模型页。`assets\` 下的 Logo 版权归作者，仅用于标识本项目。
+**设计致谢**：启动器的「显存不足自动降级 / 启动前等待释放 / 显存对账」调度策略参考
+[Strata](https://github.com/Niko1221/Strata)（**MIT**）的「显存弹性」设计，仅借鉴思想、未使用其代码。
 
 **免责声明**：本项目按「现状」提供，不对推理结果准确性、服务稳定性或由此产生的损失负责。
 对外服务请保留密钥鉴权，不要暴露到公网。
