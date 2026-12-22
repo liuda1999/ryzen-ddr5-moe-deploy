@@ -11,12 +11,13 @@ export PATH="$MSVC_BIN:$SDK_BIN:$PATH"
 export INCLUDE="C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/include;C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/ucrt;C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/um;C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/shared"
 export LIB="C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/lib/x64;C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/ucrt/x64;C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/um/x64"
 
-PY=/c/Users/15910/.workbuddy/binaries/python/versions/3.13.12/python.exe
-BIN=/e/llm-cpp/llama.cpp/build-zen5/bin/llama-server.exe
-MODEL="E:/llm-cpp/llama.cpp/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
-MMPROJ="E:/llm-cpp/llama.cpp/models/mmproj-BF16.gguf"
-LOG=/e/llm-cpp/srv_matrix.log
-OUT=${OUT:-/e/llm-cpp/matrix_results.csv}
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY=${PY:-python}
+BIN="$ROOT/llama.cpp/build-zen5/bin/llama-server.exe"
+MODEL="${MODEL:-$ROOT/llama.cpp/models/Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf}"
+MMPROJ="${MMPROJ:-$ROOT/llama.cpp/models/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf}"
+LOG="$ROOT/logs/srv_matrix.log"
+OUT=${OUT:-$ROOT/logs/matrix_results.csv}
 GEN=${GEN:-384}
 
 CTXS=${CTXS:-"12288 13312 14336 16384"}
@@ -52,7 +53,7 @@ for T in $THREADS; do
     fi
     echo "  服务就绪，开始基准 $(date +%H:%M:%S)"
 
-    PYTHONPATH= "$PY" /e/llm-cpp/bench_ctx.py $C $GEN $T "$LOG" | tee -a "$OUT"
+    PYTHONPATH= "$PY" "$ROOT/_维护脚本/bench_ctx.py" $C $GEN $T "$LOG" | tee -a "$OUT"
 
     kill -9 $SRVPID 2>/dev/null
     sleep 6

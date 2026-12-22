@@ -1,10 +1,10 @@
 ================================================================================================
-Qwen3.6-35B 本地大模型 —— 分发包清单
+Qwen4-35B 本地大模型 —— 分发包清单
 ================================================================================================
-生成时间：2026-12-22 18:02:26
-源目录  ：E:\llm-cpp
-清单条目：71 行，随包文件合计 64.86 MiB（不含模型）
-模型参考：3 行，均为官方精确字节数，不随包分发
+生成时间：2026-12-22 22:28:29
+源目录  ：<项目根目录>（相对路径均以此为根）
+清单条目：72 行，随包文件合计 66.84 MiB（不含模型）
+模型参考：4 行，均为官方精确字节数，不随包分发
 
 格式说明：每行三列，用 Tab 分隔 —— 相对路径 / 精确字节数 / SHA256。
           路径前带 * 的是“可选文件”：分发包不带它时不算缺件。
@@ -13,11 +13,12 @@ Qwen3.6-35B 本地大模型 —— 分发包清单
 
 关于模型（重要）：
   模型不随 GitHub 分发包提供，请按 README.md「模型下载」自行下载，
-  放入 llama.cpp\models\。主模型 Q4_K_M / IQ3_S 二选一，
-  mmproj 只在需要看图时下载，因此【4】三行全部标 *。
-  三行的字节数是【官方发布值】，取自 _维护脚本\model_catalog.py，
+  放入 llama.cpp\models\。主模型 Q4_K_M / Q3_K_M 二选一；
+  MTP 加速头强烈建议下载（投机解码提速 16~36%）；
+  mmproj 只在需要看图时下载，因此【4】四行全部标 *。
+  四行的字节数是【官方发布值】，取自 _维护脚本\model_catalog.py，
   对照表见 llama.cpp\models\下载模型.md 第四节；仅供参考，
-  不是本机文件的实际大小（本机两份是早期版本，与官方值不同）。
+  不是本机文件的实际大小。
   verify_package.py 不会因模型缺失、或模型版本与官方值不同，
   就判定分发包损坏；它只拦「不足官方值一半的明显截断」。
 
@@ -28,13 +29,13 @@ Qwen3.6-35B 本地大模型 —— 分发包清单
 ------------------------------------------------------------------------------------------------
 【1】根目录必需文件（含授权文件与随包资产）
 ------------------------------------------------------------------------------------------------
-启动大模型_StartModel.bat	120110	c0ed78360414c85fae0d371ae4a2e9c79ce696d03d0fd0355b8c2d5b60136327
-环境检查_EnvCheck.bat	22640	4e58447cbe90ba4465169e629dccdb55cfc6302034aaa3d074956fb3343438f6
+启动大模型_StartModel.bat	126300	8e584b6a6a5613f8d10e1c6dd817ac007f4479a9c2217992eea2c99930c6804a
+环境检查_EnvCheck.bat	23319	51c740682f7b0abea83eb162cade88b9dee351435fbbd345aabde130e7f61d36
 开放局域网端口_OpenLanPort.bat	3439	c14d344b4b16df17a404199c94ca98024ccd9498f0c4bbbb235227286038e617
-README.md	22022	59f805c6c326191a4debeabd4f21e3df23e3bfc69615dc2b815c29a428b617d2
-使用说明_UserGuide.md	32844	80eda97be5c84400e9daa36112a7db5e378a2b435835c60919c327facc24cac6
-参数阶梯手册_TierManual.md	44505	61e3b66ae78cbfb14895f662410c8a97610f2d912fe37f31b953113362a92bdc
-部署说明_DeployNotes.txt	30472	5bd11feb367b622e1ec35e1209b809197d06666eb526159a02c1f5df19a2ad92
+README.md	21912	6465216e0304166ab3068f342f10cf6326ef8986bdec9ec16404d553197e0df8
+使用说明_UserGuide.md	10193	3d2796b0a1afba50af410ce4081a32fdb0512d410958a5c9ceb51cb622f86b4f
+参数阶梯手册_TierManual.md	7889	bfd5a81f0f8908f5f9e94fde48d3f1d0ac46520d5fea1891689b6358986a537c
+部署说明_DeployNotes.txt	7242	15e0b208c501d10369eb93e79a0c899ec49843b23b4ae3b1d80c710d51dcf99a
 LICENSE	8412	c24541876f408e13b9592a6447680cc71cfc32cd259cb1ae70e987ed8823cd88
 assets\logo.jpg	97226	f0a02c856fab635ae96011dd79e007775469c64c06a84ce6f9abe06f15b43589
 
@@ -43,7 +44,7 @@ assets\logo.jpg	97226	f0a02c856fab635ae96011dd79e007775469c64c06a84ce6f9abe06f15
 ------------------------------------------------------------------------------------------------
 *重新编译_Rebuild.bat	2606	682660bfd5de64b1688c83568d49cc0967c3ae5b53d12f7ffabf4685856655c9
 *验收报告_AcceptanceReport.md	74878	dff13d83da97679ee3a5e11fa5c030fcb865a2f334b2b1ce23d5fac389ef60c8
-*llama.cpp\models\下载模型.md	6834	3c78dba4908739f5b9ae5a8c1b8eaf66ce50039409c3f9c1a92f326d2b6d26f2
+*llama.cpp\models\下载模型.md	7989	774570cebbda0c961f4062de7e5e0343a1df7a8e0bf8a57d1aa2af95f51a1991
 
 ------------------------------------------------------------------------------------------------
 【3】运行产物目录（整包必需，含随包附带的 VC++ 运行时）
@@ -54,7 +55,7 @@ llama.cpp\build-zen5\bin\ggml-cpu-alderlake.dll	1068032	698537a6659ee841493b837f
 llama.cpp\build-zen5\bin\ggml-cpu-cannonlake.dll	1172992	22410c6fe41be77d857d362808d224b6004aa6bccefe27611984c4e1d54b533e
 llama.cpp\build-zen5\bin\ggml-cpu-cascadelake.dll.disabled	1174016	2eb11de4cad62d41dc8a5159bfb740819f3d47aa16429706582c1b8797114644
 llama.cpp\build-zen5\bin\ggml-cpu-haswell.dll	1069568	58f29351cbda2ed6c7caf7240cf7afde564715e9e51bab561250e5526a598202
-llama.cpp\build-zen5\bin\ggml-cpu-icelake.dll	1174016	e4c9fddc87efb7fd76fc39c2c1f088d06e05528046a73e0e1c98bc7517293460
+llama.cpp\build-zen5\bin\ggml-cpu-icelake.dll	1172992	05e476e8e539e89613c380e0e5d788e578513472249e026ad68e4b0b1135a176
 llama.cpp\build-zen5\bin\ggml-cpu-sandybridge.dll	1074176	8d4eb469c25b6264b9f190260fd3f9f80d4e4fa7bcf317e6360b10620abbb614
 llama.cpp\build-zen5\bin\ggml-cpu-skylakex.dll	1172480	9f82e50bd2a4d40d679e85191decafc6c10efadc07e1795a7882d6998c37b2c8
 llama.cpp\build-zen5\bin\ggml-cpu-sse42.dll	840192	7c1b8902f19d580cb614662c469d8c97ac12ebfafe786c6480d6d594fd82383e
@@ -86,10 +87,10 @@ llama.cpp\build-zen5\bin\llama-quantize.exe	10752	b81716999787c340ca4c2fe6315d20
 llama.cpp\build-zen5\bin\llama-qwen2vl-cli.exe	26624	a8a8614f01ece2fea909d06e758f9ee906a440e883a47f590ce98d2b82c450ef
 llama.cpp\build-zen5\bin\llama-results.exe	38400	f3e693fbc63272d0d23edb9043e821d66d40f6164ee3e8352653de225ee71353
 llama.cpp\build-zen5\bin\llama-server-impl.dll	3446784	1b68b80a67993fe8a2a9f9a9a2d81f5be4dfe5353ae0859b1cf000aa5ef8bae3
-llama.cpp\build-zen5\bin\llama-server.exe	10752	4adde13e713e1cc673c2637fab8e8065c9822923dbb770bfe8052ab332b4faff
+llama.cpp\build-zen5\bin\llama-server.exe	10752	854ce8ef8901433f8095b2a4ac61a4028c3be785683da02a8f2b9a0844520a6b
 llama.cpp\build-zen5\bin\llama-tokenize.exe	52224	59753af3a854f21db9f996d7726a6e8558f092f29cc7cd136c99b254e270fc51
 llama.cpp\build-zen5\bin\llama-tts.exe	34304	5a0a368933eb7fc7ef05afd76bad11fae31bf6c05fd51184218bcfb11be51561
-llama.cpp\build-zen5\bin\llama.dll	2938880	61e919087612160ea69543c2c2b911876745d5c22d16f11d32ecc127e2a43f7e
+llama.cpp\build-zen5\bin\llama.dll	5093888	fb597db123c88d6b3c37ae3c459c8b36c9df2ae45690b2d69375f1dc76c2ca39
 llama.cpp\build-zen5\bin\llama.exe	55296	0115fe1ff5427a00bc1a1bd55fc9c687213d7bc400468648c34675250eb8cf5a
 llama.cpp\build-zen5\bin\msvcp140.dll	557728	0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9
 llama.cpp\build-zen5\bin\msvcp140_1.dll	35952	bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d
@@ -108,9 +109,10 @@ _维护脚本\bin\gpu_probe.exe	178688	b51d00ec43399a5afdfce9303b2347394b8d3626a
 ------------------------------------------------------------------------------------------------
 【4】模型文件（不随包分发 · 官方参考值 · 全部可选）
 ------------------------------------------------------------------------------------------------
-*llama.cpp\models\Qwen3.6-35B-A3B-UD-Q4_K_M.gguf	22134528992	(未计算)
-*llama.cpp\models\Qwen3.6-35B-A3B-UD-IQ3_S.gguf	13676723168	(未计算)
-*llama.cpp\models\mmproj-BF16.gguf	902822624	(未计算)
+*llama.cpp\models\Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf	36007915296	(未计算)
+*llama.cpp\models\Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf	29048844064	(未计算)
+*llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf	2018664576	(未计算)
+*llama.cpp\models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf	902822528	(未计算)
 
 ------------------------------------------------------------------------------------------------
 【5】不需要打进包的内容
@@ -123,5 +125,5 @@ _维护脚本\bin\gpu_probe.exe	178688	b51d00ec43399a5afdfce9303b2347394b8d3626a
   - _旧脚本备份\ 、 _维护脚本\_历史补丁\
 
 ================================================================================================
-合计：71 行（随包 68 + 模型参考 3），随包体积 64.86 MiB
+合计：72 行（随包 68 + 模型参考 4），随包体积 66.84 MiB
 ================================================================================================

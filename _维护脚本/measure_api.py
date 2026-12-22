@@ -6,15 +6,19 @@
 import json
 import subprocess
 import sys
+import os
 import time
 import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 
 PORT = 35035
 PROMPT = "Summarize briefly: " + ("the quick brown fox jumps over the lazy dog. " * 6)
 
 # 服务开了密钥鉴权，必须带 Authorization 头，否则 401
 KEY = ""
-with open(r"E:\llm-cpp\api-key.txt", "rb") as f:
+with open(os.path.join(ROOT, "api-key.txt"), "rb") as f:
     for line in f.read().decode("utf-8", "replace").split("\n"):
         if line.strip() and not line.strip().startswith("#"):
             KEY = line.strip()

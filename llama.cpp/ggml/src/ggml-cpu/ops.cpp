@@ -5347,6 +5347,38 @@ static void ggml_compute_forward_get_rows_f32(
     const int ith = params->ith;
     const int nth = params->nth;
 
+    // When there are fewer rows than threads (e.g. the single-row recurrent state
+    // gather during decode), splitting by rows leaves most threads idle and the copy
+    // is effectively single-threaded (524288 f32 = 2 MB -> ~0.45 ms per DeltaNet
+    // layer, ~13 ms/token total). Split each row across threads by columns instead.
+    if (nr > 0 && nr < nth) {
+        const int64_t total = nc*nr;
+        const int64_t t0 = (total*ith)/nth;
+        const int64_t t1 = (total*(ith + 1))/nth;
+
+        for (int64_t ii = t0; ii < t1; ) {
+            const int64_t i   = ii/nc;
+            const int64_t col = ii - i*nc;
+
+            const int64_t i12 = i/(ne11*ne10);
+            const int64_t i11 = (i - i12*ne11*ne10)/ne10;
+            const int64_t i10 = (i - i12*ne11*ne10 - i11*ne10);
+            const int64_t i01 = *(int32_t *) ((char *) src1->data + i10*nb10 + i11*nb11 + i12*nb12);
+
+            GGML_ASSERT(i01 >= 0 && i01 < ne01);
+
+            const int64_t ii_end = MIN(t1, (i + 1)*nc);
+            const int64_t n      = ii_end - ii;
+
+            memcpy((float *) ((char *)  dst->data + i10*nb1  + i11*nb2  + i12*nb3)  + col,
+                   (const float *) ((char *) src0->data + i01*nb01 + i11*nb02 + i12*nb03) + col,
+                   n*sizeof(float));
+
+            ii = ii_end;
+        }
+        return;
+    }
+
     // rows per thread
     const int dr = (nr + nth - 1)/nth;
 

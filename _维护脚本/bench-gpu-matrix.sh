@@ -2,7 +2,7 @@
 # GPU 混合卸载基准矩阵（llama-bench，控制变量对比）
 #
 # 用法：bash bench-gpu-matrix.sh
-# 输出：E:/llm-cpp-gpu-test/gpu_matrix.csv
+# 输出：logs/gpu_matrix.csv（相对项目根目录）
 #
 # 关键背景（本机实测）：GTX 1060 3GB，总 3071 MiB，空闲仅 2460 MiB（桌面占了 392）。
 # 本模型每层约 496 MiB，其中 MoE 专家约 433 MiB、非专家仅约 63 MiB。
@@ -16,9 +16,11 @@
 #   -nkvo 1    KV cache 也留在内存
 set -u
 
-BIN="E:/llm-cpp/llama.cpp/build-zen5/bin"
-MODEL="E:/llm-cpp/llama.cpp/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
-OUT="E:/llm-cpp-gpu-test/gpu_matrix.csv"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="$ROOT/llama.cpp/build-zen5/bin"
+MODEL="${MODEL:-$ROOT/llama.cpp/models/Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf}"
+OUT="${OUT:-$ROOT/logs/gpu_matrix.csv}"
+mkdir -p "$(dirname "$OUT")"
 T=24
 : > "$OUT"
 echo "tag,ngl,ncmoe,nkvo,pp512,tg128" >> "$OUT"

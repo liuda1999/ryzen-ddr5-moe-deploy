@@ -90,7 +90,8 @@ def main():
     ctx = int(sys.argv[1])
     gen_want = int(sys.argv[2])
     threads = sys.argv[3]
-    log_path = sys.argv[4] if len(sys.argv) > 4 else "/e/llm-cpp/srv_matrix.log"
+    log_path = sys.argv[4] if len(sys.argv) > 4 else os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "srv_matrix.log")
 
     # 固定预留 1024 token 给生成，保证每一档都有相同的生成空间
     gen_room = 1024

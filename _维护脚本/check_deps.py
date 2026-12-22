@@ -8,7 +8,8 @@ import struct
 import sys
 import glob
 
-BIN = r"E:\llm-cpp\llama.cpp\build-zen5\bin"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "llama.cpp", "build-zen5", "bin")
 
 # Windows 自带、无需额外安装的 DLL 前缀
 SYSTEM_PREFIX = (

@@ -81,7 +81,8 @@ def main():
     print('模型参考行：%d 个，均与官方值一致' % len(model_catalog.MODELS))
 
     # --- 3. 启动脚本 / 生成器的 DL_BYTES ---------------------------------
-    expect = set(model_catalog.MODELS[n] for n in model_catalog.PRIMARY_MODELS)
+    # 下载菜单覆盖主模型 + MTP 加速头（mmproj 后续阶段手动下载，不在菜单）
+    expect = set(model_catalog.MODELS[n] for n in model_catalog.DOWNLOAD_MENU_MODELS)
     dl_re = re.compile(r'set "DL_BYTES=(\d+)"')
     for path, enc in (('启动大模型_StartModel.bat', 'gbk'),
                       ('_维护脚本/gen_toggle.py', 'utf-8')):

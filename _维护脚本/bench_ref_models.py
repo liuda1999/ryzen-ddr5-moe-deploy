@@ -9,7 +9,8 @@
 import sys, os, time, json, subprocess, urllib.request, urllib.error, shutil, signal
 
 PORT = 35100
-BIN = "E:/llm-cpp/llama.cpp/build-zen5/bin/llama-server.exe"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "llama.cpp", "build-zen5", "bin", "llama-server.exe")
 NGL = os.environ.get("NGL", "40")
 COMMON = [
     "--host", "127.0.0.1", "--port", str(PORT),

@@ -10,7 +10,7 @@ chcp 936 <nul >nul 2>nul
 
 setlocal EnableExtensions
 
-title Qwen3.6-35B 本地大模型 一键开关
+title Qwen4-35B 本地大模型 一键开关
 
 
 
@@ -24,7 +24,7 @@ REM   双击运行：
 
 REM     服务未运行  ->  先做环境与硬件检查，再检查模型：
 
-REM                       没有模型  ->  引导下载（1=IQ3_S / 2=Q4_K_M，断点续传）
+REM                       没有模型  ->  引导下载（1=Q3_K_M / 2=Q4_K_M / 3=MTP 加速头，断点续传）
 
 REM                       已有模型  ->  跳过，直接按档位启动
 
@@ -120,7 +120,7 @@ REM     下载用系统自带 curl：-C - 断点续传，中断后重跑会接着下；
 
 REM     下载前检查磁盘空间，完成后校验文件大小，然后自动进入档位选择。
 
-REM     模型来源：https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF
+REM     模型来源：https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF
 
 REM     手动下载 / 换模型：llama.cpp\models\下载模型.md
 
@@ -144,9 +144,24 @@ set "ROOT=%~dp0"
 
 set "BIN_DIR=%ROOT%llama.cpp\build-zen5\bin"
 
-set "MODEL=%ROOT%llama.cpp\models\Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+set "MODEL=%ROOT%llama.cpp\models\Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
 
-set "MMPROJ=%ROOT%llama.cpp\models\mmproj-BF16.gguf"
+REM 视觉投影按 Qwen4 命名（与 README/EnvCheck/清单一致）：文件不存在时自动不传 --mmproj。
+REM 实测加载 mmproj 会让纯文本 PP 慢约 12%（2026-12-22：119.4 -> 104.9 t/s），
+REM 当前阶段先跑文本，视觉组件后续放入 Qwen4 命名的文件即自动启用。
+REM 注意旧文件 models\mmproj-BF16.gguf 是 Qwen3.6 时代遗留，不要给 Qwen4 加载。
+set "MMPROJ=%ROOT%llama.cpp\models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf"
+
+REM MTP 投机解码加速头：优先 Q4_K_M（1.27 GB，草稿更快），回退 Q8_0（2.0 GB）。
+
+REM 2026-12-22 实测：Q4_K_M 草稿在 32K 下短提示 22.3 t/s / 1.5K 上下文后 20.0 t/s
+REM （详见下方 MTP_ARGS 注释）。两个都没有时 MTP_ARGS 为空，回落纯 CPU 基线。
+
+set "MTP_DRAFT="
+
+if exist "%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf" set "MTP_DRAFT=%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
+
+if not defined MTP_DRAFT if exist "%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf" set "MTP_DRAFT=%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf"
 
 set "SERVER_EXE=%BIN_DIR%\llama-server.exe"
 
@@ -264,7 +279,11 @@ set "FA=on"
 
 REM auto 模式的参数（MiB）—— 取值来自 2026-10-16 在 GTX 1060 3GB 上做的
 
-REM 「层数 × 显存 × 速度」扫掠实测（32K 档、--cpu-moe、24 线程）：
+REM 「层数 × 显存 × 速度」扫掠实测（32K 档、--cpu-moe、24 线程）。
+
+REM 注意：以下数据是 Qwen3.6（全注意力）的，Qwen4 的 DeltaNet 层上 GPU 反向
+
+REM 塌方（3.0 t/s），已在 :BUILD_GPU_ARGS 开头对 Qwen4 强制纯 CPU，此表仅存档：
 
 REM   ngl=0  专用 1535 MB / 共享 112 MB          13.75 t/s
 
@@ -813,7 +832,7 @@ cls
 
 echo ============================================================
 
-echo   Qwen3.6-35B 本地大模型/Local LLM · 服务正在运行 / service running
+echo   Qwen4-35B 本地大模型/Local LLM · 服务正在运行 / service running
 
 echo ============================================================
 
@@ -928,7 +947,7 @@ if not defined ENV_DONE (
 
 )
 
-REM 第二步：检查模型；没有就进下载菜单（1=IQ3_S / 2=Q4_K_M），下完自动回到这里
+REM 第二步：检查模型；没有就进下载菜单（1=Q3_K_M / 2=Q4_K_M / 3=MTP 加速头），下完自动回到这里
 
 call :MODEL_GATE
 
@@ -940,7 +959,7 @@ call :TIER_HINT
 
 echo ============================================================
 
-echo   Qwen3.6-35B 本地大模型 / Local LLM
+echo   Qwen4-35B 本地大模型 / Local LLM
 echo   服务未运行 / service stopped
 echo   模型/MODEL    %MODEL_LABEL%
 echo   后端/BACKEND  纯 CPU / CPU-only（AVX-512+VNNI+VBMI）
@@ -1279,6 +1298,29 @@ set "MMPROJ_OFF_PS="
 if defined MMPROJ_PS if /i "%MMPROJ_OFFLOAD%"=="host" set "MMPROJ_OFF_PS=' --no-mmproj-offload' +"
 
 REM ------------------------------------------------------------
+REM MTP 投机解码加速（2026-12-22 复测，32K 上下文、8 线程）：
+REM   草稿头 Q4_K_M 约 1.27 GB，关键参数 --spec-draft-n-max 1：
+REM   每步 1 草稿 + 校验 2 token，平均 1.65~1.74 token/步（接受率 0.66~0.74）；
+REM   n_max=2 反而掉到 16~17 t/s（草稿链更深净收益转负）。
+REM   草稿默认放显存（--spec-draft-ngl 未指定时自动上 GPU，约 1 GB），
+REM   在 3 GB 卡上与主模型 prefill 缓冲共存（-ub 1536 时显存不紧张）。
+REM   实测：短提示 22.3 t/s、1.5K 上下文后 20.0 t/s、长提示 PP ~200 t/s。
+REM   加速头文件缺失时 MTP_ARGS 为空，自动按基线速度运行（纯 CPU 19~20 t/s）。
+set "MTP_ARGS="
+
+if defined MTP_DRAFT set "MTP_ARGS=--model-draft %MTP_DRAFT% --spec-type draft-mtp --spec-draft-n-max 1"
+
+REM ------------------------------------------------------------
+REM 关键：op_offload 阈值（2026-12-22 排查「显存只分配、没真正加速」的根因）。
+REM   本 fork 默认 --op-offload 开启（min batch 32）：N 卡存在时模型权重落在
+REM   CUDA_Host（页锁定零拷贝主机内存），解码图中仍有约 101 个节点被派到 CUDA0
+REM   读主机内存 → 显存占 1 GB 计算缓冲、GPU 利用率 26~42%，但解码反而慢 23%
+REM   （15.1 对 19.7 t/s）。设成 128 后：prefill（批 1536/2048）仍走 GPU 加速
+REM   （PP 129 -> 200~215 t/s），decode（批 1~8）全部留在 CPU（20+ t/s）。
+REM   无 N 卡时该变量无副作用。
+set "GGML_OP_OFFLOAD_MIN_BATCH=128"
+
+REM ------------------------------------------------------------
 REM Native fast path: launch via gpu_probe.exe (CreateProcess, detached,
 REM stdin=NUL, stdout/stderr redirected to the log by handles), get the
 REM PID in one step. Server args and mmproj/offload conditions are
@@ -1295,7 +1337,7 @@ if "%NAT_MMPROJ%"=="1" set "LAUNCH_CMD=%LAUNCH_CMD% --mmproj %MMPROJ%"
 
 if "%NAT_MMPROJ%"=="1" if /i "%MMPROJ_OFFLOAD%"=="host" set "LAUNCH_CMD=%LAUNCH_CMD% --no-mmproj-offload"
 
-set "LAUNCH_CMD=%LAUNCH_CMD% --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS%"
+set "LAUNCH_CMD=%LAUNCH_CMD% --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% %MTP_ARGS%"
 
 set "SRV_PID="
 
@@ -1326,7 +1368,7 @@ goto :LAUNCH_LAUNCHED
 
 :LAUNCH_POWERSHELL
 
-powershell -NoProfile -Command "$q=[char]34; $c='cmd /c ' + $q + $q + '%SERVER_EXE%' + $q + ' --model ' + $q + '%MODEL%' + $q + %MMPROJ_PS% %MMPROJ_OFF_PS% ' --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% < nul > ' + $q + '%LOG_FILE%' + $q + ' 2>&1' + $q; (New-Object -ComObject WScript.Shell).Run($c, 0, $false) | Out-Null"
+powershell -NoProfile -Command "$q=[char]34; $c='cmd /c ' + $q + $q + '%SERVER_EXE%' + $q + ' --model ' + $q + '%MODEL%' + $q + %MMPROJ_PS% %MMPROJ_OFF_PS% ' --host %HOST% --port %PORT% --api-key %API_KEY% --reasoning %THINK% --ctx-size %CTX% --threads %THREADS% --threads-batch %THREADS% --sleep-idle-seconds %IDLE_SLEEP_SEC% -ub %UB% -fa %FA% %GPU_ARGS% %MTP_ARGS% < nul > ' + $q + '%LOG_FILE%' + $q + ' 2>&1' + $q; (New-Object -ComObject WScript.Shell).Run($c, 0, $false) | Out-Null"
 
 
 
@@ -1684,6 +1726,12 @@ echo ============================================================
 
 echo   档位/TIER      %TIER_NAME%（上下文/ctx %CTX% / 输出建议 max_tokens %OUT% / 线程/threads %THREADS%）
 
+if defined MTP_ARGS (
+echo   MTP 加速/MTP   已启用：投机解码 n_max=1（32K 短提示 22 t/s / 1.5K 上下文后 20 t/s）
+) else (
+echo   MTP 加速/MTP   未启用：缺加速头 mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf（纯 CPU 基线 19~20 t/s）
+)
+
 call :SHOW_THINK
 
 set "GPU_REQ=%GPU_MODE%"
@@ -1900,7 +1948,7 @@ echo     1  关闭其它占内存的程序后重试 / close other memory-hungry apps and retr
 echo     2  在下面标注为「可用」的档位里挑一个更小的 / pick a smaller tier marked 可用/OK below
 
 echo     3  换更小的模型 / use a smaller model：IQ3_S 只有 12.7 GB
-echo        把 Qwen3.6-35B-A3B-UD-IQ3_S.gguf 放进 models 目录即可，脚本会自动改用它 /
+echo        把小体积量化（如 Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf）放进 models 目录即可，脚本会自动改用它 /
 echo        drop IQ3_S into the models folder and the script picks it up automatically
 
 REM 已并入上一条
@@ -2123,19 +2171,19 @@ REM ============================================================
 
 set "CTX="
 
-if "%TIER%"=="1" ( set "CTX=32768"  & set "THREADS=16" & set "OUT=8192"  & set "TIER_NAME=短任务档"   & set "NEED_GB=24" )
+if "%TIER%"=="1" ( set "CTX=32768"  & set "THREADS=16" & set "OUT=8192"  & set "TIER_NAME=短任务档"   & set "NEED_GB=37" )
 
-if "%TIER%"=="2" ( set "CTX=49152"  & set "THREADS=16" & set "OUT=12288" & set "TIER_NAME=中档"       & set "NEED_GB=24" )
+if "%TIER%"=="2" ( set "CTX=49152"  & set "THREADS=16" & set "OUT=12288" & set "TIER_NAME=中档"       & set "NEED_GB=37" )
 
-if "%TIER%"=="3" ( set "CTX=65536"  & set "THREADS=16" & set "OUT=16384" & set "TIER_NAME=标准档"     & set "NEED_GB=24" )
+if "%TIER%"=="3" ( set "CTX=65536"  & set "THREADS=16" & set "OUT=16384" & set "TIER_NAME=标准档"     & set "NEED_GB=37" )
 
-if "%TIER%"=="4" ( set "CTX=98304"  & set "THREADS=16" & set "OUT=24576" & set "TIER_NAME=长文档档"   & set "NEED_GB=25" )
+if "%TIER%"=="4" ( set "CTX=98304"  & set "THREADS=16" & set "OUT=24576" & set "TIER_NAME=长文档档"   & set "NEED_GB=38" )
 
-if "%TIER%"=="5" ( set "CTX=131072" & set "THREADS=16" & set "OUT=32768" & set "TIER_NAME=超长档"     & set "NEED_GB=25" )
+if "%TIER%"=="5" ( set "CTX=131072" & set "THREADS=16" & set "OUT=32768" & set "TIER_NAME=超长档"     & set "NEED_GB=38" )
 
-if "%TIER%"=="6" ( set "CTX=163840" & set "THREADS=16" & set "OUT=40960" & set "TIER_NAME=长上下文档" & set "NEED_GB=26" )
+if "%TIER%"=="6" ( set "CTX=163840" & set "THREADS=16" & set "OUT=40960" & set "TIER_NAME=长上下文档" & set "NEED_GB=39" )
 
-if "%TIER%"=="7" ( set "CTX=196608" & set "THREADS=16" & set "OUT=49152" & set "TIER_NAME=极限档"     & set "NEED_GB=26" )
+if "%TIER%"=="7" ( set "CTX=196608" & set "THREADS=16" & set "OUT=49152" & set "TIER_NAME=极限档"     & set "NEED_GB=39" )
 
 exit /b 0
 
@@ -2223,13 +2271,13 @@ REM ============================================================
 
 REM  子程序：解析实际要用的模型文件
 
-REM  只用官方 Q4_K_M 与 IQ3_S 两种量化（Q4_K_XL 已停用，不再探测），谁存在就用谁，
+REM  主力：Qwen4-35B-A3B heretic-uncensored Q4_K_M（文件 33.5 GB，驻留约 22 GB —
 
-REM  同时设置档位菜单里显示的模型名。都不在时保持默认 Q4 路径，
+REM  20B 参数 n-gram 嵌入表 lazy 按需读盘），次选同源 Q3_K_M（29 GB）。
 
-REM  由 MODEL_GATE 引导下载后再重新解析。
+REM  都不在时回退旧版 Qwen3.6-35B-A3B-UD-Q4_K_M（回滚兼容），最后才引导下载 Qwen4。
 
-REM  有效性判定：文件存在且不小于 1 GB（两个官方量化都 >12 GB）。
+REM  有效性判定：文件存在且不小于 1 GB（三个量化都 >12 GB）。
 
 REM  不足 1 GB 按损坏/不完整处理 —— 会被重新下载覆盖，避免一个
 
@@ -2238,17 +2286,23 @@ REM  下载失败留下的残留文件把「有模型」的检测骗过去。
 REM ============================================================
 
 :MODEL_DETECT
-REM 两种量化都能直接用：Q4_K_M 约 20.6 GB（32G 内存，最多 64K），
-REM IQ3_S 约 12.7 GB（16G 内存 + 4G 显存，最多 64K）。
+REM Qwen4 Q4_K_M 文件 33.5 GB（驻留约 22 GB，32G 内存）；Q3_K_M 29 GB（低内存备选）；
+REM 旧版 Qwen3.6-UD-Q4_K_M 20.6 GB 仅作回滚兼容。
+REM 优先 -hcq8 版：BF16/F32 张量（hc 超连接/路由/indexer）转 Q8_0 的本地优化版，
+REM 每 token 少读约 400 MB（+8% 速度），质量几乎无损（见 _维护脚本/requant_hc_q8.py）。
 set "MODEL_DIR=%ROOT%llama.cpp\models"
 set "MODEL_VALID="
+call :MD_TRY "Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8.gguf"
+if defined MODEL_VALID exit /b 0
+call :MD_TRY "Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
+if defined MODEL_VALID exit /b 0
+call :MD_TRY "Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf"
+if defined MODEL_VALID exit /b 0
 call :MD_TRY "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
 if defined MODEL_VALID exit /b 0
-call :MD_TRY "Qwen3.6-35B-A3B-UD-IQ3_S.gguf"
-if defined MODEL_VALID exit /b 0
 REM 一个都没有：把 MODEL 指到默认要下载的那份，后面由 MODEL_GATE 引导下载
-set "MODEL=%MODEL_DIR%\Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
-set "MODEL_LABEL=Qwen3.6-35B-A3B-UD-Q4_K_M（尚未下载 / not downloaded yet）"
+set "MODEL=%MODEL_DIR%\Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
+set "MODEL_LABEL=Qwen4-35B-A3B-heretic-uncensored-Q4_K_M（尚未下载 / not downloaded yet）"
 exit /b 0
 
 
@@ -2289,7 +2343,7 @@ exit /b 0
 REM 体积已由 MD_TRY 算好（MODEL_GB），这里不再调外部程序，也不重复换算。
 if not defined MODEL_GB set "MODEL_GB=?"
 :SMS_OUT
-echo         大小/Size %MODEL_GB% GB（Q4 级别完整约 20 GB / a full Q4 is about 20 GB，明显偏小说明文件损坏 / much smaller means corrupt）
+echo         大小/Size %MODEL_GB% GB（Q4_K_M 完整约 36 GB，驻留约 22 GB / full ~36 GB, ~22 GB resident，明显偏小说明文件损坏 / much smaller means corrupt）
 exit /b 0
 
 
@@ -2357,19 +2411,21 @@ echo ============================================================
 
 echo   模型目录/MODEL DIR   %MODEL_DIR%
 
-echo   来源/SOURCE       https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF
+echo   来源/SOURCE       https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF
 
 echo.
 
-echo   请选择量化版本 / Choose a quantization（二选一/pick one，下载一次以后不再询问 / asked only once）：
+echo   请选择下载项 / Choose what to download（1/2 主模型必选其一，3 加速头可选 / 1-2 main model, 3 optional speed-up head）：
 
 echo.
 
 echo ------------------------------------------------------------
 
-echo   1   IQ3_S     ~12.74 GB    16G 内存设备首选 / best for 16 GB RAM（有 4G 以上显存更宽松 / 4G+ VRAM makes it roomier）
+echo   1   Q3_K_M    ~29.05 GB    低内存设备首选 / best for smaller RAM（24 GB 内存可用 / works on 24 GB RAM）
 
-echo   2   Q4_K_M    ~20.61 GB    推荐 / recommended（32G 内存 / 32 GB RAM，质量更好 / better quality）
+echo   2   Q4_K_M    ~33.54 GB    推荐 / recommended（驻留约 22 GB / ~22 GB resident，质量更好 / better quality）
+
+echo   3   MTP 加速头 ~1.88 GB    可选 / optional（投机解码提速：创作 +16~20%%、事实型 +36%% / MTP draft head）
 
 echo.
 
@@ -2387,7 +2443,7 @@ REM 只取首个字符：万一输入来源异常（例如被管道塞进含换行的多行
 
 REM 文本），变量携带换行会把后面的 if 比较行拆散、报"命令语法不
 
-REM 正确"。正常控制台回车输入只会有 0/1/2，截首字符无副作用。
+REM 正确"。正常控制台回车输入只会有 0/1/2/3，截首字符无副作用。
 
 set "DL=%DL:~0,1%"
 
@@ -2403,37 +2459,61 @@ if "%DL%"=="0" (
 
 )
 
-if "%DL%"=="1" goto :MG_PICK_IQ3
+if "%DL%"=="1" goto :MG_PICK_Q3KM
 
-if "%DL%"=="2" goto :MG_PICK_Q4
+if "%DL%"=="2" goto :MG_PICK_Q4KM
+
+if "%DL%"=="3" goto :MG_PICK_MTP
 
 goto :MG_MENU
 
 
 
-:MG_PICK_IQ3
+:MG_PICK_Q3KM
 
-set "DL_NAME=Qwen3.6-35B-A3B-UD-IQ3_S.gguf"
+set "DL_NAME=Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf"
 
-set "DL_SIZE=12.74"
+set "DL_SIZE=29.05"
 
-set "DL_BYTES=13676723168"
+set "DL_BYTES=29048844064"
 
-set "DL_NEED_GB=14"
+set "DL_NEED_GB=31"
+
+set "DL_GOTO=gate"
 
 goto :MG_CONFIRM
 
 
 
-:MG_PICK_Q4
+:MG_PICK_Q4KM
 
-set "DL_NAME=Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+set "DL_NAME=Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
 
-set "DL_SIZE=20.61"
+set "DL_SIZE=33.54"
 
-set "DL_BYTES=22134528992"
+set "DL_BYTES=36007915296"
 
-set "DL_NEED_GB=22"
+set "DL_NEED_GB=37"
+
+set "DL_GOTO=gate"
+
+goto :MG_CONFIRM
+
+
+
+:MG_PICK_MTP
+
+set "DL_NAME=mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf"
+
+set "DL_SIZE=1.88"
+
+set "DL_BYTES=2018664576"
+
+set "DL_NEED_GB=3"
+
+REM 加速头不是主模型：下完回菜单，让用户继续选主模型
+
+set "DL_GOTO=menu"
 
 goto :MG_CONFIRM
 
@@ -2537,7 +2617,7 @@ if exist "%PART%" (
 
 if "%PART_BIG%"=="BIG" goto :MG_ADOPT
 
-curl -L -C - --retry 3 --retry-delay 5 -o "%PART%" "https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/%DL_NAME%"
+curl -L -C - --retry 3 --retry-delay 5 -o "%PART%" "https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/%DL_NAME%?download=true"
 
 set "DL_RC=%errorlevel%"
 
@@ -2575,7 +2655,25 @@ echo   文件/File   %DST%
 
 echo   大小/Size   %DL_GOT_GB% GB（与官方发布值一致 / matches the official size）
 
-echo   提示/HINT   需要图片理解的话 / for image input，还需下载/also download mmproj-BF16.gguf（0.84 GB）
+if "%DL_GOTO%"=="menu" (
+
+  echo   提示/HINT   MTP 加速头已就绪，下次启动自动启用 / MTP draft head ready, auto-enabled on next start.
+
+  echo   提示/HINT   还需下载主模型 / main model still needed：回菜单选 1 或 2。
+
+  echo.
+
+  echo   按回车返回下载菜单 / press Enter to return to the download menu.
+
+  echo ============================================================
+
+  call :PAUSE_IF
+
+  goto :MG_MENU
+
+)
+
+echo   提示/HINT   需要图片理解的话 / for image input，还需下载/also download mmproj-BF16.gguf（0.84 GB）；要 MTP 提速 / for MTP speed-up 也可选 3 号加速头（1.88 GB）
 
 echo.
 
@@ -3224,6 +3322,19 @@ set "GPU_ARGS=--n-gpu-layers 0"
 
 set "GPU_STRATEGY=纯 CPU"
 
+REM Qwen4 纯 CPU 调优（2026-12-22 复测，含 op_offload 修正后）：
+REM   - 线程 8 优于 16（图节点多、小算子同步屏障开销大：8 线程 20.6 对 16 线程 18.2 t/s）
+REM   - UB 1536：与 MTP 草稿（默认上 GPU ~1 GB）共存时显存最平衡
+REM     （长提示 PP 199 / TG 20.1；UB 2048 会让 prefill 显存吃紧，PP 掉到 93）
+REM   - 纯 CPU 无 MTP 时 UB 2048 也可（PP 212 / TG 19.5~20.7），统一定为 1536
+REM 放在所有 GPU 分支之前，保证 auto/off/无 N 卡三条路都生效；manual 除外。
+REM 上面 3~6 GB 带「UB 保持 1024」的结论只适用于 Qwen3.6 混合卸载。
+echo %MODEL% | findstr /i "Qwen4" >nul
+
+if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" set "UB=1536"
+
+if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" set "THREADS=8"
+
 if /i "%GPU_MODE%"=="off" (
 
   set "GPU_STRATEGY=纯 CPU（GPU_MODE=off，已手动关闭）"
@@ -3245,6 +3356,30 @@ exit /b 0
 
 
 :BGA_HAVE
+
+REM ---- Qwen4（qwen4exp DeltaNet 混合架构）GPU 判负（2026-12-22 实测）----
+
+REM Qwen4 的 25 个 DeltaNet 循环层卸到 GPU 后，每 token 触发海量微内核串行调度。
+
+REM 实测（GTX 1060 3GB / 16 线程）：ngl=0 纯 CPU TG 12.4 t/s；ngl=40 --cpu-moe
+
+REM 仅 3.0 t/s（-76%）；ngl=34 全卸塌方到 4.2。下方 auto 的「卸层提速」策略
+
+REM 只对全注意力模型成立（Qwen3.6：ngl=40 20.5 > ngl=0 13.8），对 Qwen4 全面反向。
+
+REM 因此 Qwen4 一律纯 CPU（GPU_MODE=manual 强制除外）；MTP 投机加速不受影响。
+
+echo %MODEL% | findstr /i "Qwen4" >nul
+
+if not errorlevel 1 if /i not "%GPU_MODE%"=="manual" (
+
+  set "GPU_STRATEGY=纯 CPU（Qwen4 的 DeltaNet 层上 GPU 实测负优化：3.97 t/s，纯 CPU 基线 20+ t/s，已自动跳过）"
+
+  set "BGA_USED_CAP=0"
+
+  exit /b 0
+
+)
 
 REM 记住档位线程数：显存不足自愈若一路退回纯 CPU，要把它恢复回来
 
@@ -3540,6 +3675,10 @@ REM 入参（已在环境里）：CTX / BGA_MMPROJ / GPU_TOTAL_MIB / GPU_OTHER_MIB /
 REM   GPU_FIXED_MIB / GPU_SAFETY_MIB / GPU_LAYER_MIB / GPU_NLAYER。
 
 REM 出参：BGA_AVAIL / BGA_N / BGA_KVQ / BGA_KVNAME / BGA_KVUSED。
+
+REM  KV 系数为旧 Qwen3.6 实测标定；Qwen4 每 4 层才有 1 层全注意力（kv 2 头 256+256 维），
+
+REM  每 token KV 与旧模型差 2.4%，公式沿用；DeltaNet 固定状态计入 FIXED 预留，实测校准。
 
 set /a BGA_KVF16=%CTX% / 50
 
@@ -4097,7 +4236,7 @@ if defined MODEL_VALID (
 
   if "%MODEL_SOFT%"=="1" (
 
-    echo         [警告/WARN]  没有可用模型 / no usable model，接下来会引导下载 / will offer to download（1=IQ3_S / 2=Q4_K_M）
+    echo         [警告/WARN]  没有可用模型 / no usable model，接下来会引导下载 / will offer to download（1=Q3_K_M / 2=Q4_K_M / 3=MTP 加速头）
 
   ) else (
 
@@ -4350,11 +4489,13 @@ REM 入参：%~1 = 上下文大小；出参：NEED_GB（总内存需求，GiB，向上取整）
 REM 口径：模型大小 + KV（每 64K 上下文约 1 GiB）+ 2 GiB（系统与计算缓冲）
 REM 自检：IQ3_S 12.7 GiB + 64K = 13 + 1 + 2 = 16 GiB，正好对上实测口径
 REM       「16G 内存 + 4G 以上显存可以跑到 64K」。
+REM MTP 加速头（Q8_0 ~1.88 GB）常驻内存，存在时计入预算（2026-12-22）。
 set "NFC_MB=%MODEL_MB%"
 if not defined NFC_MB set "NFC_MB=21504"
 set /a NFC_MODEL=(NFC_MB + 1023) / 1024
 set /a NFC_KV=(%~1 + 65535) / 65536
 set /a NEED_GB=NFC_MODEL + NFC_KV + 2
+if exist "%MTP_DRAFT%" set /a NEED_GB=%NEED_GB% + 2
 REM --load-mode none 是「全量读进私有内存」，不跟 page cache 共享：mmap 时模型页可以
 REM 被系统随时回收，常驻时不行。所以内存口径要加 1 GiB，否则 32 GB 机器上 128K 档会被放行到换页。
 if /i "%GPU_LOADMODE%"=="none" set /a NEED_GB=%NEED_GB% + 1

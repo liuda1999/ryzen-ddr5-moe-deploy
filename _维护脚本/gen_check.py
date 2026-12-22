@@ -11,7 +11,7 @@ REM 注意 <nul：chcp 改代码页时会读并清空输入缓冲，重定向/�
 REM 的场景下会把第一行输入吞掉（实测），加 <nul 让它立刻读到 EOF。
 chcp 936 <nul >nul 2>nul
 setlocal EnableExtensions
-title Qwen3.6-35B 本地大模型 环境与安全检查
+title Qwen4-35B-A3B 本地大模型 环境与安全检查
 
 REM ============================================================
 REM   环境检查_EnvCheck.bat —— 启动前的全量体检
@@ -20,8 +20,8 @@ REM ============================================================
 
 set "ROOT=%~dp0"
 set "BIN_DIR=%ROOT%llama.cpp\build-zen5\bin"
-set "MODEL=%ROOT%llama.cpp\models\Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
-set "MMPROJ=%ROOT%llama.cpp\models\mmproj-BF16.gguf"
+set "MODEL=%ROOT%llama.cpp\models\Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf"
+set "MMPROJ=%ROOT%llama.cpp\models\mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf"
 set "LOG_DIR=%ROOT%logs"
 set "PID_FILE=%LOG_DIR%\server.pid"
 set "KEY_FILE=%ROOT%api-key.txt"
@@ -31,7 +31,7 @@ set "WARN=0"
 
 cls
 echo ============================================================
-echo   Qwen3.6-35B 本地大模型 / Local LLM · 环境与安全检查 / Environment and safety check
+echo   Qwen4-35B-A3B 本地大模型 / Local LLM · 环境与安全检查 / Environment and safety check
 echo ============================================================
 echo.
 
@@ -69,8 +69,7 @@ echo         提示/HINT  icelake 变体缺失/missing，需重新编译补齐 /
 :PISA_END
 echo.
 
-REM 先按与启动脚本相同的顺序找模型（Q4_K_M -> IQ3_S）；
-REM 否则只放了 IQ3_S 的机器会被误报「模型文件缺失」。
+REM 先按与启动脚本相同的顺序找模型（hcq8 -> Q4_K_M -> Q3_K_M -> Qwen3.6 回滚）；
 call :DETECT_MODEL
 
 echo [4/11] 模型文件 / Model file
@@ -80,7 +79,7 @@ if exist "%MODEL%" (
   REM 注意：这里必须在 for 体内直接用 %%a 输出。若先 set 再 echo，由于括号块内的
   REM       %VAR% 在整块解析时就展开，会拿到空值（踩过一次的坑）。
   REM 体积已由 :DETECT_MODEL 算好（与启动脚本同一套算法与单位），直接输出。
-  echo         大小/Size %MODEL_GB% GB（Q4 级别完整约 20 GB / a full Q4 is about 20 GB，明显偏小说明文件损坏 / much smaller means corrupt）
+  echo         大小/Size %MODEL_GB% GB（Q4_K_M 完整约 33.5 GB / a full Q4_K_M is about 33.5 GB，明显偏小说明文件损坏 / much smaller means corrupt）
 ) else (
   echo         下载地址见 / download links in README.md 的「模型下载」一节 / Model download section
   echo         或本机文件 / or the local file llama.cpp\models\下载模型.md
@@ -90,9 +89,17 @@ echo.
 
 echo [5/11] 视觉投影 / Vision projector（多模态/multimodal，缺失不影响纯文本 / optional for text）
 if exist "%MMPROJ%" (
-  echo         正常/OK    mmproj-BF16.gguf
+  echo         正常/OK    mmproj-Qwen4-...-BF16.gguf
 ) else (
   echo         [警告/WARN] 未找到 mmproj / not found，将只能处理纯文本 / text-only
+  set "WARN=1"
+)
+if exist "%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf" (
+  echo         正常/OK    mtp-...-Q4_K_M.gguf（MTP 投机加速已就绪 / MTP draft head ready）
+) else if exist "%ROOT%llama.cpp\models\mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf" (
+  echo         正常/OK    mtp-...-Q8_0.gguf（MTP 投机加速已就绪 / MTP draft head ready）
+) else (
+  echo         [警告/WARN] 未找到 MTP 加速头 / no MTP draft head（可选 / optional：缺失按基线速度运行 / baseline speed）
   set "WARN=1"
 )
 echo.
@@ -295,7 +302,7 @@ exit /b 0
 REM ============================================================
 REM ============================================================
 REM  子程序：探测可用模型（顺序与启动脚本一致）
-REM  Q4_K_M -> IQ3_S，认到第一个「存在且 >= 1 GB」的即采用；
+REM  hcq8 -> Q4_K_M -> Q3_K_M -> Qwen3.6，认到第一个「存在且 >= 1 GB」的即采用；
 REM  都没认到就保留上面 MODEL 常量的默认路径（[4/11] 会照实报缺失）。
 REM  出参：MODEL（路径）、MODEL_GB（体积，一位小数）、MODEL_FOUND
 REM ============================================================
@@ -303,7 +310,7 @@ REM ============================================================
 set "MODEL_FOUND="
 set "MODEL_GB=?"
 set "MD_DIR=%ROOT%llama.cpp\models"
-for %%f in (Qwen3.6-35B-A3B-UD-Q4_K_M.gguf Qwen3.6-35B-A3B-UD-IQ3_S.gguf) do call :DM_TRY "%%f"
+for %%f in (Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8.gguf Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf Qwen3.6-35B-A3B-UD-Q4_K_M.gguf) do call :DM_TRY "%%f"
 exit /b 0
 
 :DM_TRY
