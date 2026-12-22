@@ -1,0 +1,18 @@
+scenario,name,param,pp_tps,tg_tps,vram_peak_mib,note
+ab_short_64K,V0,ub=1024 tb=16,258.7,23.37,2801,load=5.5s 基线
+ab_short_64K,V1,ub=512 tb=16,205.8,23.59,2665,load=6.5s PP-20%
+ab_short_64K,V2,ub=256 tb=16,135.1,23.39,2611,load=6.5s PP-48%
+ab_short_64K,V3,ub=1024 tb=32,258.5,23.61,2763,load=6.5s 无差异
+ab_short_64K,V4,ub=512 tb=32,205.6,23.47,2631,load=6.5s
+ab_short_64K,V5,ub=512 tb=24,205.7,23.59,2631,load=6.5s
+deep_ctx_60K,A-30L,ub=1024,166.3,11.32,2810,基线（复现历史 11.3）
+deep_ctx_60K,B-34L,ub=512,133.1,11.89,2824,TG+5% 但 PP-20%
+deep_ctx_60K,C-32L,ub=512,131.7,11.12,2704,比 30 层还慢：层收益饱和
+ladder_tier,T1,ctx=32768 --n-gpu-layers 38 --cpu-moe,260.4,24.56,2711,加载9.6s 启停正常
+ladder_tier,T2,ctx=49152 --n-gpu-layers 35 --cpu-moe,259.6,24.23,2761,加载9.6s 启停正常
+ladder_tier,T3,ctx=65536 --n-gpu-layers 31 --cpu-moe,257.9,23.67,2793,加载9.6s 启停正常
+ladder_tier,T4,ctx=98304 --n-gpu-layers 23 --cpu-moe,255.1,22.43,2751,加载9.6s 启停正常
+ladder_tier,T5,ctx=131072 --n-gpu-layers 14 --cpu-moe,251.3,21.35,2678,加载9.6s 启停正常
+ladder_tier,T6,ctx=163840 --n-gpu-layers 0（纯CPU）,236.5,19.25,1310,加载9.6s 启停正常
+ladder_tier,T7,ctx=196608 --n-gpu-layers 0（纯CPU）,236.6,19.15,1438,加载9.6s 启停正常
+soak_tier3,1024tok,连续生成43.8s,48.3,23.90,2726,VRAM波动2MiB/23次采样 零分页

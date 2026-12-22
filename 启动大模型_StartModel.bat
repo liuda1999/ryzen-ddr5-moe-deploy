@@ -224,6 +224,19 @@ REM       故 8 GB 及以上用 2048。注意：compute 缓冲从 660 涨到 914 MiB，
 REM       GPU_FIXED_MIB 必须同步上调（见 :BUILD_GPU_ARGS 里的分带覆盖），否则层数会算多 → 越界分页。
 set "UB=1024"
 
+REM   3~6 GB 卡的 UB 下探实测（2026-12-22，GTX 1060 3GB / 64K 档 / 30 层 --cpu-moe，
+REM     Strata 混合调度建议「小显存混合档用 chunk 512」的证伪实验，3 轮取中位）：
+REM     ub 1024 → PP 258.7 t/s / TG 23.37 / 显存峰值 2801 MiB
+REM     ub  512 → PP 205.8（-20%）/ TG 23.59 / 峰值 2665
+REM     ub  256 → PP 135.1（-48%）/ TG 23.39 / 峰值 2611
+REM     threads-batch 32/24 对 PP/TG 均无影响（±1% 噪声内）。
+REM     结论：本版 llama.cpp 的 op-offload 是「每个 ubatch 把专家张量整批过一次 PCIe」，
+REM     ub 越小搬运次数越多，prefill 越慢；decode 是 CPU 侧带宽瓶颈，与 ub/tb 无关。
+REM     Strata 的「小 chunk 省专家槽位」适用于它的常驻专家缓存引擎，不适用于本流式路径。
+REM     深上下文（60K 填满）对照：30层@ub1024 TG 11.32、34层@ub512 11.89（+5% 但 PP -20%、
+REM     峰值 2824）、32层@ub512 11.12（比 30 层还慢）—— 30 层以上层数收益饱和，进噪声区。
+REM     故 3~6 GB 保持 1024 不变，不要向下调。
+
 REM   FA = Flash Attention（on / off / auto）。本机实测对预填充的贡献在噪声内（175.7 vs 177.9），
 REM        主要价值是省 KV 显存；现代卡可能更明显。老架构/头维度不支持导致加载失败时改成 off。
 set "FA=on"
