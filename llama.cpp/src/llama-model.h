@@ -309,6 +309,7 @@ struct llama_layer {
     struct ggml_tensor * wv_enc    = nullptr;
     struct ggml_tensor * wo_enc    = nullptr;
     struct ggml_tensor * wqkv_gate = nullptr;
+    struct ggml_tensor * wqkv_z    = nullptr; // qwen4exp 融合 attn_qkv_gate
     // K2 Horizon MoVA
     struct ggml_tensor * attn_v_gate   = nullptr;
     struct ggml_tensor * attn_v_gate_b = nullptr;
@@ -586,10 +587,12 @@ struct llama_layer {
     struct ggml_tensor * hc_attn_down   = nullptr;
     struct ggml_tensor * hc_attn_up     = nullptr;
     struct ggml_tensor * hc_attn_inject = nullptr;
+    struct ggml_tensor * hc_attn_down_inject = nullptr; // qwen4exp 融合
     struct ggml_tensor * hc_ffn_norm    = nullptr;
     struct ggml_tensor * hc_ffn_down    = nullptr;
     struct ggml_tensor * hc_ffn_up      = nullptr;
     struct ggml_tensor * hc_ffn_inject  = nullptr;
+    struct ggml_tensor * hc_ffn_down_inject  = nullptr; // qwen4exp 融合
 
     struct ggml_tensor * ple_key        = nullptr;
     struct ggml_tensor * ple_value      = nullptr;

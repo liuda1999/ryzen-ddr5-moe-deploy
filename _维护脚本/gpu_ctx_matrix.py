@@ -7,13 +7,14 @@
 在 WDDM 下会被驱动分页到系统内存，PCIe 往返把收益吃光）。
 
 设计：固定提示长度与生成长度，只改 -c 与卸载参数，两两对比。
-输出：E:/llm-cpp-gpu-test/ctx_matrix.csv（控制台仅 ASCII）
+输出：logs/ctx_matrix.csv（相对项目根目录，控制台仅 ASCII）
 """
 import io, json, os, re, subprocess, time, urllib.request
 
-BIN = r"E:\llm-cpp\llama.cpp\build-zen5\bin"
-MODEL = r"E:\llm-cpp\llama.cpp\models\Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
-OUT = r"E:\llm-cpp-gpu-test\ctx_matrix.csv"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "llama.cpp", "build-zen5", "bin")
+MODEL = os.path.join(ROOT, "llama.cpp", "models", "Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8.gguf")
+OUT = os.path.join(ROOT, "logs", "ctx_matrix.csv")
 PORT = 35079
 PROMPT = "Summarize briefly: " + ("the quick brown fox jumps over the lazy dog. " * 6)
 MAXTOK = 128
@@ -61,7 +62,9 @@ def chat():
 
 
 def run_one(tag, ctx, extra):
-    log = os.path.join(r"E:\llm-cpp-gpu-test", "ctx_%s.log" % tag)
+    logdir = os.path.join(ROOT, "logs")
+    os.makedirs(logdir, exist_ok=True)
+    log = os.path.join(logdir, "ctx_%s.log" % tag)
     args = ([os.path.join(BIN, "llama-server.exe"), "--model", MODEL,
              "--host", "127.0.0.1", "--port", str(PORT),
              "--ctx-size", str(ctx), "--threads", "24", "--threads-batch", "24",

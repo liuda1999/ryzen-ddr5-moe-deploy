@@ -230,13 +230,26 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
 
         // two HC modules per layer: before the token mixer, before the MoE
         layer.hc_attn_norm   = create_tensor(tn(LLM_TENSOR_HC_ATTN_NORM,   "weight", il), { n_embd, hc }, flags | TENSOR_ALLOW_RESHAPE);
-        layer.hc_attn_down   = create_tensor(tn(LLM_TENSOR_HC_ATTN_DOWN,   "weight", il), { hc_dim, hc_lr }, flags);
-        layer.hc_attn_up     = create_tensor(tn(LLM_TENSOR_HC_ATTN_UP,     "weight", il), { hc_lr, hc_dim }, flags);
-        layer.hc_attn_inject = create_tensor(tn(LLM_TENSOR_HC_ATTN_INJECT, "weight", il), { hc_dim, hc }, flags);
+        layer.hc_attn_down_inject = create_tensor(tn(LLM_TENSOR_HC_ATTN_DOWN_INJECT, "weight", il),
+                { hc_dim, hc_lr + hc }, TENSOR_NOT_REQUIRED);
+        if (layer.hc_attn_down_inject) {
+            // GGUF 用融合张量 hc_attn_down_inject；图构建时按行拆回 down 与 inject
+            layer.hc_attn_up = create_tensor(tn(LLM_TENSOR_HC_ATTN_UP, "weight", il), { hc_lr, hc_dim }, flags);
+        } else {
+            layer.hc_attn_down   = create_tensor(tn(LLM_TENSOR_HC_ATTN_DOWN,   "weight", il), { hc_dim, hc_lr }, flags);
+            layer.hc_attn_up     = create_tensor(tn(LLM_TENSOR_HC_ATTN_UP,     "weight", il), { hc_lr, hc_dim }, flags);
+            layer.hc_attn_inject = create_tensor(tn(LLM_TENSOR_HC_ATTN_INJECT, "weight", il), { hc_dim, hc }, flags);
+        }
         layer.hc_ffn_norm    = create_tensor(tn(LLM_TENSOR_HC_FFN_NORM,    "weight", il), { n_embd, hc }, flags | TENSOR_ALLOW_RESHAPE);
-        layer.hc_ffn_down    = create_tensor(tn(LLM_TENSOR_HC_FFN_DOWN,    "weight", il), { hc_dim, hc_lr }, flags);
-        layer.hc_ffn_up      = create_tensor(tn(LLM_TENSOR_HC_FFN_UP,      "weight", il), { hc_lr, hc_dim }, flags);
-        layer.hc_ffn_inject  = create_tensor(tn(LLM_TENSOR_HC_FFN_INJECT,  "weight", il), { hc_dim, hc }, flags);
+        layer.hc_ffn_down_inject = create_tensor(tn(LLM_TENSOR_HC_FFN_DOWN_INJECT, "weight", il),
+                { hc_dim, hc_lr + hc }, TENSOR_NOT_REQUIRED);
+        if (layer.hc_ffn_down_inject) {
+            layer.hc_ffn_up = create_tensor(tn(LLM_TENSOR_HC_FFN_UP, "weight", il), { hc_lr, hc_dim }, flags);
+        } else {
+            layer.hc_ffn_down   = create_tensor(tn(LLM_TENSOR_HC_FFN_DOWN,   "weight", il), { hc_dim, hc_lr }, flags);
+            layer.hc_ffn_up     = create_tensor(tn(LLM_TENSOR_HC_FFN_UP,     "weight", il), { hc_lr, hc_dim }, flags);
+            layer.hc_ffn_inject = create_tensor(tn(LLM_TENSOR_HC_FFN_INJECT, "weight", il), { hc_dim, hc }, flags);
+        }
 
         if (!hparams.is_recr(il)) {
             // full attention: wq holds [q|gate] interleaved per head
@@ -252,13 +265,25 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
             layer.index_q_norm = create_tensor(tn(LLM_TENSOR_INDEXER_Q_NORM, "weight", il), { idx_dim }, flags);
             layer.index_k_norm = create_tensor(tn(LLM_TENSOR_INDEXER_K_NORM, "weight", il), { idx_dim }, flags);
         } else {
-            layer.wqkv       = create_tensor(tn(LLM_TENSOR_ATTN_QKV,   "weight", il), { n_embd, key_dim * 2 + value_dim }, flags);
-            layer.wqkv_gate  = create_tensor(tn(LLM_TENSOR_ATTN_GATE,  "weight", il), { n_embd, value_dim }, flags);
+            layer.wqkv_z = create_tensor(tn(LLM_TENSOR_ATTN_QKV_GATE, "weight", il),
+                    { n_embd, key_dim * 2 + value_dim + value_dim }, TENSOR_NOT_REQUIRED);
+            if (layer.wqkv_z) {
+                // GGUF 用融合张量 attn_qkv_gate；图构建时按行拆回 qkv 与 z 门控
+            } else {
+                layer.wqkv      = create_tensor(tn(LLM_TENSOR_ATTN_QKV,   "weight", il), { n_embd, key_dim * 2 + value_dim }, flags);
+                layer.wqkv_gate = create_tensor(tn(LLM_TENSOR_ATTN_GATE,  "weight", il), { n_embd, value_dim }, flags);
+            }
             layer.ssm_conv1d = create_tensor(tn(LLM_TENSOR_SSM_CONV1D, "weight", il), { hparams.ssm_d_conv, conv_dim }, flags);
             layer.ssm_dt     = create_tensor(tn(LLM_TENSOR_SSM_DT,     "bias",   il), { hparams.ssm_dt_rank }, flags);
             layer.ssm_a      = create_tensor(tn(LLM_TENSOR_SSM_A_NOSCAN,         il), { hparams.ssm_dt_rank }, flags);
-            layer.ssm_beta   = create_tensor(tn(LLM_TENSOR_SSM_BETA,   "weight", il), { n_embd, n_v_heads }, flags);
-            layer.ssm_alpha  = create_tensor(tn(LLM_TENSOR_SSM_ALPHA,  "weight", il), { n_embd, n_v_heads }, flags);
+            layer.ssm_beta_alpha = create_tensor(tn(LLM_TENSOR_SSM_BETA_ALPHA_CAT, "weight", il),
+                    { n_embd, n_v_heads * 2 }, TENSOR_NOT_REQUIRED);
+            if (layer.ssm_beta_alpha) {
+                // 融合张量 ssm_beta_alpha（beta 行在前、alpha 行在后）；图构建时按行拆回
+            } else {
+                layer.ssm_beta   = create_tensor(tn(LLM_TENSOR_SSM_BETA,   "weight", il), { n_embd, n_v_heads }, flags);
+                layer.ssm_alpha  = create_tensor(tn(LLM_TENSOR_SSM_ALPHA,  "weight", il), { n_embd, n_v_heads }, flags);
+            }
             layer.ssm_norm   = create_tensor(tn(LLM_TENSOR_SSM_NORM,   "weight", il), { head_v_dim }, flags);
             layer.ssm_out    = create_tensor(tn(LLM_TENSOR_SSM_OUT,    "weight", il), { value_dim, n_embd }, flags);
         }
@@ -454,11 +479,21 @@ llama_model_qwen4exp::graph::graph(const llama_model & model, const llm_graph_pa
         }
 
         ggml_tensor * inject = nullptr;
+        ggml_tensor * hc_attn_down = model.layers[il].hc_attn_down;
+        ggml_tensor * hc_attn_inject = model.layers[il].hc_attn_inject;
+        if (model.layers[il].hc_attn_down_inject) {
+            // 融合张量按行拆视图：前 hc_lr 行是 down，后 hc 行是 inject
+            const int64_t qd_dim = hc * n_embd;
+            const int64_t qd_lr  = hparams.hc_low_rank;
+            const size_t nb1 = model.layers[il].hc_attn_down_inject->nb[1];
+            hc_attn_down   = ggml_view_2d(ctx0, model.layers[il].hc_attn_down_inject, qd_dim, qd_lr, nb1, 0);
+            hc_attn_inject = ggml_view_2d(ctx0, model.layers[il].hc_attn_down_inject, qd_dim, hc, nb1, qd_lr * nb1);
+        }
         ggml_tensor * cur = build_hc_mix(res_hc,
                 model.layers[il].hc_attn_norm,
-                model.layers[il].hc_attn_down,
+                hc_attn_down,
                 model.layers[il].hc_attn_up,
-                model.layers[il].hc_attn_inject,
+                hc_attn_inject,
                 &inject, il);
 
         ggml_build_forward_expand(gf, cur);
@@ -481,11 +516,20 @@ llama_model_qwen4exp::graph::graph(const llama_model & model, const llm_graph_pa
 
         res_hc = build_hc_combine(res_hc, cur, inject, il);
 
+        ggml_tensor * hc_ffn_down = model.layers[il].hc_ffn_down;
+        ggml_tensor * hc_ffn_inject = model.layers[il].hc_ffn_inject;
+        if (model.layers[il].hc_ffn_down_inject) {
+            const int64_t qd_dim = hc * n_embd;
+            const int64_t qd_lr  = hparams.hc_low_rank;
+            const size_t nb1 = model.layers[il].hc_ffn_down_inject->nb[1];
+            hc_ffn_down   = ggml_view_2d(ctx0, model.layers[il].hc_ffn_down_inject, qd_dim, qd_lr, nb1, 0);
+            hc_ffn_inject = ggml_view_2d(ctx0, model.layers[il].hc_ffn_down_inject, qd_dim, hc, nb1, qd_lr * nb1);
+        }
         cur = build_hc_mix(res_hc,
                 model.layers[il].hc_ffn_norm,
-                model.layers[il].hc_ffn_down,
+                hc_ffn_down,
                 model.layers[il].hc_ffn_up,
-                model.layers[il].hc_ffn_inject,
+                hc_ffn_inject,
                 &inject, il);
 
         cur = build_layer_ffn(cur, il);
@@ -589,11 +633,29 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llama_model & model, const llm_
     cb(res_hc, "mtp_eh_proj", il);
 
     ggml_tensor * inject = nullptr;
-    ggml_tensor * cur = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, &inject, il);
+    ggml_tensor * hc_attn_down = layer.hc_attn_down;
+    ggml_tensor * hc_attn_inject = layer.hc_attn_inject;
+    if (layer.hc_attn_down_inject) {
+        const int64_t qd_dim = hc * n_embd;
+        const int64_t qd_lr  = hparams.hc_low_rank;
+        const size_t nb1 = layer.hc_attn_down_inject->nb[1];
+        hc_attn_down   = ggml_view_2d(ctx0, layer.hc_attn_down_inject, qd_dim, qd_lr, nb1, 0);
+        hc_attn_inject = ggml_view_2d(ctx0, layer.hc_attn_down_inject, qd_dim, hc, nb1, qd_lr * nb1);
+    }
+    ggml_tensor * cur = build_hc_mix(res_hc, layer.hc_attn_norm, hc_attn_down, layer.hc_attn_up, hc_attn_inject, &inject, il);
     cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, sections, il);
     res_hc = build_hc_combine(res_hc, cur, inject, il);
 
-    cur    = build_hc_mix(res_hc, layer.hc_ffn_norm, layer.hc_ffn_down, layer.hc_ffn_up, layer.hc_ffn_inject, &inject, il);
+    ggml_tensor * hc_ffn_down = layer.hc_ffn_down;
+    ggml_tensor * hc_ffn_inject = layer.hc_ffn_inject;
+    if (layer.hc_ffn_down_inject) {
+        const int64_t qd_dim = hc * n_embd;
+        const int64_t qd_lr  = hparams.hc_low_rank;
+        const size_t nb1 = layer.hc_ffn_down_inject->nb[1];
+        hc_ffn_down   = ggml_view_2d(ctx0, layer.hc_ffn_down_inject, qd_dim, qd_lr, nb1, 0);
+        hc_ffn_inject = ggml_view_2d(ctx0, layer.hc_ffn_down_inject, qd_dim, hc, nb1, qd_lr * nb1);
+    }
+    cur    = build_hc_mix(res_hc, layer.hc_ffn_norm, hc_ffn_down, layer.hc_ffn_up, hc_ffn_inject, &inject, il);
     cur    = build_layer_ffn(cur, il);
     res_hc = build_hc_combine(res_hc, cur, inject, il);
 
@@ -621,11 +683,22 @@ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
     const int64_t n_seqs       = ubatch.n_seqs;
     const int64_t n_seq_tokens = ubatch.n_seq_tokens;
 
-    ggml_tensor * qkv_mixed = build_lora_mm(model.layers[il].wqkv, input, model.layers[il].wqkv_s);
+    ggml_tensor * wqkv      = model.layers[il].wqkv;
+    ggml_tensor * wqkv_gate = model.layers[il].wqkv_gate;
+    if (model.layers[il].wqkv_z) {
+        // 融合张量 attn_qkv_gate 按行拆：前 key_dim*2+value_dim 行是 qkv，其余是 z 门控
+        ggml_tensor * fused = model.layers[il].wqkv_z;
+        const int64_t z_rows  = hparams.ssm_d_state * hparams.ssm_dt_rank; // value_dim
+        const int64_t qkv_rows = fused->ne[1] - z_rows;
+        const size_t  nb1     = fused->nb[1];
+        wqkv      = ggml_view_2d(ctx0, fused, fused->ne[0], qkv_rows, nb1, 0);
+        wqkv_gate = ggml_view_2d(ctx0, fused, fused->ne[0], z_rows, nb1, qkv_rows * nb1);
+    }
+    ggml_tensor * qkv_mixed = build_lora_mm(wqkv, input, model.layers[il].wqkv_s);
     qkv_mixed = ggml_reshape_3d(ctx0, qkv_mixed, qkv_mixed->ne[0], n_seq_tokens, n_seqs);
     cb(qkv_mixed, "linear_attn_qkv_mixed", il);
 
-    ggml_tensor * z = build_lora_mm(model.layers[il].wqkv_gate, input, model.layers[il].wqkv_gate_s);
+    ggml_tensor * z = build_lora_mm(wqkv_gate, input, model.layers[il].wqkv_gate_s);
     cb(z, "z", il);
 
     return { qkv_mixed, z };
@@ -1035,14 +1108,22 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn_linear(
     ggml_tensor * qkv_mixed = qkvz.first;
     ggml_tensor * z         = qkvz.second;
 
-    ggml_tensor * beta = build_lora_mm(model.layers[il].ssm_beta, cur, model.layers[il].ssm_beta_s);
+    ggml_tensor * ssm_beta_w  = model.layers[il].ssm_beta;
+    ggml_tensor * ssm_alpha_w = model.layers[il].ssm_alpha;
+    if (model.layers[il].ssm_beta_alpha) {
+        // 融合张量按行拆：beta 行在前、alpha 行在后
+        const size_t nb1 = model.layers[il].ssm_beta_alpha->nb[1];
+        ssm_beta_w  = ggml_view_2d(ctx0, model.layers[il].ssm_beta_alpha, n_embd, num_v_heads, nb1, 0);
+        ssm_alpha_w = ggml_view_2d(ctx0, model.layers[il].ssm_beta_alpha, n_embd, num_v_heads, nb1, num_v_heads * nb1);
+    }
+    ggml_tensor * beta = build_lora_mm(ssm_beta_w, cur, model.layers[il].ssm_beta_s);
     beta = ggml_reshape_4d(ctx0, beta, 1, num_v_heads, n_seq_tokens, n_seqs);
     cb(beta, "beta", il);
 
     beta = ggml_sigmoid(ctx0, beta);
     cb(beta, "beta_sigmoid", il);
 
-    ggml_tensor * alpha = build_lora_mm(model.layers[il].ssm_alpha, cur, model.layers[il].ssm_alpha_s);
+    ggml_tensor * alpha = build_lora_mm(ssm_alpha_w, cur, model.layers[il].ssm_alpha_s);
     alpha = ggml_reshape_3d(ctx0, alpha, num_v_heads, n_seq_tokens, n_seqs);
     cb(alpha, "alpha", il);
 

@@ -120,7 +120,7 @@ def main():
         if "n_ctx_slot" in ln or "n-gpu-layers" in ln or "--n-cpu-moe" in ln:
             print("  " + ln.strip()[:150])
     print("\n--- 关闭方式 ---")
-    print("  cd E:\\llm-cpp && 启动大模型_StartModel.bat stop")
+    print("  直接运行 启动大模型_StartModel.bat stop 即可关闭服务")
     print("  或  taskkill /IM llama-server.exe /F")
     print("\n[保持] 本进程驻留中，服务不会因脚本退出而回收。Ctrl+C 可结束（服务仍在）。", flush=True)
 

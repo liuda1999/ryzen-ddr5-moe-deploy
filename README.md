@@ -2,63 +2,60 @@
 <img src="assets/logo.jpg" alt="项目 Logo —— 星云中的双星与黑洞" width="200">
 </div>
 
-# 消费级显卡部署 30B\~35B MoE 大模型 AI 服务
+# 本地大模型 AI 服务 —— Qwen4-35B-A3B（MoE，32B 级）
 
-> **核心目的**：让**消费级显卡** —— 那些 **3 GB \~ 16 GB** 的普通家用、游戏显卡 ——
-> 跑动 **30B\~35B 的 MoE 架构大模型**，在本机拥有一套**随时可用的本地 AI 服务**。
-> 不租云、不买专业卡、数据不出本机。
+> **核心目的**：把 **Qwen4-35B-A3B**（MoE 256 选 8，社区 heretic + uncensored 量化版）封装成
+> **双击即用**的 Windows 本地推理套件：自动检测/下载模型、启动预热、密钥鉴权、局域网访问、
+> 硬件自适应。不租云、不买专业卡、数据不出本机。
 >
-> **关键做法**：**显存与内存「混合用」** —— 每 token 必读的非专家权重放显存，
-> 剩余显存继续把**专家层**也搬上显存，占大头的专家权重留内存由 CPU 算；没有独显时纯 CPU 兜底。
->
-> **实测基线**：RTX 2070 8 GB → **约 45 token/s**（96K 档）；GTX 1060 3 GB → **23\~24 token/s**（32K / 64K 档）。
-> 全部档位的实测数据与推算过程见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)。
+> **当前基线（0.4.0，32K 档，Ryzen 9 9950X + 64 GB DDR5-6000 + GTX 1060 3 GB）**：
+> **短提示 20\~22 t/s、1.5K 上下文后 21 t/s、事实问答 24.5 t/s，prefill（PP）约 197 t/s**。
+> 架构要点：**解码（decode）走纯 CPU；GPU 只做 prefill 与 MTP 草稿**；MTP 投机解码可选叠加。
+> 全部实测数据见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)。
 
-> **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型，不是 Q2 / IQ2 的“极限压缩”版。**
->
-> 全套标定（显存预算、卸载层数、速度与上下文结论）都以 **Q4_K_M / IQ3_S 这类 4-bit 级量化** 为基准。
-> **不要把模型换成 Q2_K / IQ2_S 等 2-bit 级量化** —— 它们虽然也“跑得起来”，但输出质量与 Q4 级
-> **差着天壤之别**：这是量化位宽本身造成的差距，不是调参能弥补的。本项目不针对、也不推荐低比特量化。
+> **【重要前提】本项目优化的是 Q4 级量化的 MoE 模型。**
+> 全套标定（内存需求、速度与上下文结论）以 **Q4_K_M / Q3_K_M 这类 4-bit 级量化** 为基准。
+> 不推荐 Q2_K / IQ2_S 等 2-bit 级量化：能跑，但输出质量与 Q4 级差距巨大，不是调参能弥补的。
 
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue)](#三运行环境要求)
 [![Hardware](https://img.shields.io/badge/hardware-Ryzen%20%2B%20DDR5-red)](#二原理与调优结论)
-[![Backend](https://img.shields.io/badge/backend-llama.cpp%20CUDA%2FCPU-green)](https://github.com/ggml-org/llama.cpp)
-[![Goal](https://img.shields.io/badge/goal-40%2B%20token%2Fs-success)](#六档位速查)
-[![Release](https://img.shields.io/badge/release-0.3.11-orange)](../../releases)
+[![Goal](https://img.shields.io/badge/goal-20%2B%20token%2Fs%20%40%2032K-success)](#六档位速查)
+[![Release](https://img.shields.io/badge/release-0.4.0-orange)](../../releases)
 [![License](https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%20%7C%20Non--Commercial-d43f3f)](LICENSE)
 
 > **授权声明 / License**：源码公开，可自由阅读、修改并用于**个人与非商业**用途；
-> **未经作者书面授权，不得用于任何商业用途**（销售、搭售、生产环境、付费实施/托管等）。
-> 详见 [`LICENSE`](LICENSE)。**Commercial use requires prior written permission from the author.**
+> **未经作者书面授权，不得用于任何商业用途**。详见 [`LICENSE`](LICENSE)。
+> **Commercial use requires prior written permission from the author.**
 
----
-
-> **版本变更 / Release notes**：每个版本改了什么（0.1.0 → 0.3.11）都写在
-> [`Releases`](../../releases) 里；本文只讲**当前版本怎么用、为什么这么设计**。
+> **版本变更 / Release notes**：各版本改动（0.1.0 → 0.4.0）见
+> [`_维护脚本/releases/`](_维护脚本/releases/) 与 GitHub Releases；本文只讲**当前版本怎么用、为什么这么设计**。
 
 ---
 
 ## 一、这是什么
 
-把 llama.cpp 封装成**双击即用**的本地 MoE 推理套件：模型下载、显存预算、指令集变体、
-线程与上下文标定、启停、鉴权、局域网开放 —— 全部固化好，按本机硬件自动适配。
+把 llama.cpp 封装成**双击即用**的本地 MoE 推理套件：模型下载、内存预算、指令集变体、
+线程/批量标定、MTP 投机加速、启停、鉴权、局域网开放 —— 全部固化好，按本机硬件自动适配。
 
-**为什么消费级显卡跑得动 35B**：MoE 每个 token 只激活少数专家（本模型 256 选 8），
-显存不必装下全部 35B，只需装下**每 token 都要读的那部分**，其余专家按需从内存取。
+**为什么消费级内存能跑 35B**：MoE 每个 token 只激活少数专家（256 选 8），
+内存不必一次读全 35B 参数；模型文件 33.5 GB 中约 22 GB 常驻内存，其余（20B 参数的
+n-gram 嵌入表）按 token 所需行懒加载。
 
 | 亮点 | 说明 |
 |---|---|
-| **免装运行库** | VC++ 运行时随包附带（App-local），不装 VS / CUDA / Python |
-| **显存 + 内存混合** | **3 GB 起可跑**（4 / 8 / 12 GB 更宽裕）就能跑 30B\~35B；层数与专家卸载按显存自动算；无 N 卡自动纯 CPU |
+| **免装运行库** | VC++ 运行时随包附带（App-local），不装 VS / Python 即可运行 |
+| **32K 档 20 t/s+** | Qwen4 专用内核 + 本地 `-hcq8` 优化模型 + MTP 草稿（Q4_K_M）自动启用 |
+| **GPU 只干对的活** | prefill 走 GPU（约 200 t/s，关掉只剩约 129）、MTP 草稿上 GPU；decode 严守 CPU |
 | **一个脚本管启停** | 未运行则启动、已运行则关闭；内置 10 项环境与安全检查 |
-| **真就绪判定** | 轮询 `/health` 返回 200（模型真加载完）才算成功，不是“端口通了就报成功” |
+| **真就绪判定** | 轮询 `/health` 返回 200（模型真加载完）才算成功，不是端口通了就报成功 |
 | **启动即预热** | 就绪后先发一个真实小请求，首次对话不再等首字 |
 | **自动密钥 + 局域网** | 首次启动生成密钥、打印并复制到剪贴板；可选放行防火墙供局域网使用 |
-| **视觉 / 深度思考开关** | mmproj 可选载入；思考链可一键关闭，省掉大量输出 token |
-| **模型可替换** | 换 `.gguf` 改一行即可，套件不与模型绑定；内置 IQ3_S / Q4_K_M 下载 |
+| **思考链开关** | 默认关闭（快）；可一键开启深度思考 |
+| **模型可替换** | 内置 Q3_K_M / Q4_K_M 下载与自动识别；`-hcq8` 本地优化版优先 |
 
-> **当前实例**：`Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`（MoE 256 选 8，**无 MTP**，20.61 GB）。
-> **本项目不使用带 MTP 的模型** —— 实测同规格带 MTP 版即使不开投机也慢约 14%。
+> **当前实例**：`Qwen4-35B-A3B-heretic-uncensored-Q4_K_M-hcq8.gguf`（Qwen4 社区 heretic+uncensored
+> 量化版，`qwen4exp` 架构：30 层 DeltaNet 循环 + 10 层 QSA 稀疏全注意力，256 选 8 MoE；文件 33.2 GB /
+> 驻留约 22 GB；为什么用社区版见「模型下载」节）。
 
 ---
 
@@ -66,51 +63,56 @@
 
 ### 2.1 一句话原理
 
-MoE 每 token 只读少数专家，算术强度低，瓶颈是**内存能把权重喂多快**：
+MoE 每 token 只读少数专家，瓶颈是**内存能把权重喂多快**：
 
 ```
 生成速度 ≈ 内存带宽 ÷ 每 token 需要读取的字节数
 ```
 
-所以调优主线是**内存带宽**（DDR5 + EXPO + 双通道），不是核心数或算力。
+调优主线是**减少每 token 读取量**（量化布局优化 / 避免无效搬运）与**降低小算子同步开销**，
+不是堆核心数或算力。
 
-### 2.2 三条结论
+### 2.2 关键结论（2026-12-22 Qwen4 实测）
 
-1. **线程数取物理核数（16），不是逻辑线程数**：SMT 兄弟共享同一套 AVX-512 执行单元，
-   而 ggml 每个矩阵乘都是 fork-join + 全局 barrier，**最快的必须等最慢的** ——
-   24 条线程里那 8 个「双线程核」就成了每层都要拖一次的短板。
-   此前「24 线程把 CPU 顶到 23.7 核」是假象：多出的核在 barrier 上自旋忙等，
-   速度反而更低。**CPU 占用率高 ≠ 有效算力。**
-2. **prefill（读提示）有固定上限**：加线程、加批大小都突破不了；
-   8 GB 以上把 `-ub` 提到 2048 可以少搬一半 PCIe 数据（3\~6 GB 带反而更慢，故不跟）。
-3. **生成速度取决于「实际填了多少上下文」，不是档位 `-c` 值**：同一档位，短提示与填满上下文能差一倍以上。
+1. **线程数 8 优于 16**：Qwen4 图每 token 约 5700 个节点、655 次小矩阵乘，
+   多线程同步屏障开销显著；8 线程解码约 20.6，16 线程约 18.2 t/s。
+2. **`--op-offload` 默认阈值有坑（「显存占了但不加速」的根因）**：N 卡存在时权重默认落在
+   `CUDA_Host` 页锁定零拷贝主机内存；fork 默认 `op_offload` 阈值 32 会把解码图约 101 个节点
+   派到 CUDA0 读主机内存 —— 显存占 1 GB 计算缓冲、GPU 利用率 26\~42%，解码反而慢 23%
+   （15.1 对 19.7 t/s）。启动器统一设 **`GGML_OP_OFFLOAD_MIN_BATCH=128`**：
+   **prefill（批 1536/2048）真走 GPU**（PP 129 → 197\~215 t/s），**decode 全留 CPU**。
+3. **整层 GPU 卸载对 Qwen4 判负**：25/30 个 DeltaNet 循环层上 GPU 后每 token 触发海量微内核
+   串行调度 —— `ngl=40 --cpu-moe` 仅 **3.97 t/s**（GPU 利用率 93% 但纯空转）。
+   启动脚本对 Qwen4 自动跳过整层卸载（`GPU_MODE=manual` 可强制）。
+4. **本地 `-hcq8` 模型**：GGUF 量化器遗留的 BF16/F32 张量（hc 超连接 4 件套 ×40 层约 676 MB、
+   路由器 84 MB、indexer 26 MB 等）原本每 token 必读约 800 MB；原地转 Q8_0 后每 token
+   少读约 400 MB（+7\~8%），文件还小 400 MB。生成脚本：`_维护脚本/requant_hc_q8.py`。
+5. **CPU 后端 `get_rows_f32` 补丁**：DeltaNet 每层每 token 拷贝 2 MB 状态（30 层），原实现
+   只按行并行、decode 只有 1 行 → 单线程拷贝约 13.5 ms/token。修改为「行数 < 线程数时按列
+   并行」后 GET_ROWS 13.8 → 5.8 ms。
+6. **MTP 投机解码（Q4_K_M 草稿、n_max=1）**：草稿默认上 GPU，解码留 CPU；接受率 0.6\~0.92，
+   平均 1.6\~1.9 token/步。`n_max=1` 最优（n_max=2 掉到 16\~17 t/s）；不用 MTP 时纯 CPU
+   基线 19.5\~20.7 t/s 也已接近验收线。
+7. **`-ub 1536`**：prefill 与 MTP 草稿（默认占约 1 GB 显存）共存时的最平衡值；UB 2048 会让
+   prefill 显存吃紧、PP 从 199 掉到 93。纯 CPU 无草稿场景 1024\~2048 均可。
+8. **不加载 mmproj 处理纯文本**：加载视觉投影会让 PP 慢约 12%；当前阶段视觉组件后置，
+   按 Qwen4 命名路径检测，文件不存在自动不传。
 
 ### 2.3 硬件基准与 EXPO 自查
 
 | 项目 | 基准配置 |
 |---|---|
-| CPU | Ryzen 9 9950X（Zen 5，16C/32T，命中 AVX-512 + VNNI + VBMI 变体）；**下位替代 7950X**（Zen 4，16C/32T，配置不用改，速度略低） |
-| 内存 | 2 × 32 GB = 64 GB **双通道**，DDR5-6000 CL36 |
-| 当前频率 | **6000 MT/s（EXPO 已生效）**；JEDEC 默认只有 4800 |
+| CPU | Ryzen 9 9950X（Zen 5，16C/32T，AVX-512 + VNNI + VBMI）；下位替代 7950X（配置不用改，速度略低） |
+| 内存 | 2 × 32 GB = 64 GB 双通道 DDR5-6000（Q4_K_M 驻留约 22 GB，32 GB 也可） |
+| 显卡 | GTX 1060 3 GB（仅 prefill + 草稿；无 N 卡 / 不装 CUDA 时纯 CPU 仍有 19.5\~20.7 t/s） |
 
-**EXPO 是必开项**：4800 → 6000 是 **+25% 带宽**，在带宽瓶颈的解码阶段几乎线性收益。
+**EXPO 是必开项**：4800 → 6000 是 +25% 带宽，在带宽瓶颈的解码阶段几乎线性收益。
 自查：任务管理器 → 性能 → 内存 → 右下角「速度」；显示 4800 就是没开。
 
 ```powershell
 Get-CimInstance Win32_PhysicalMemory |
   Select-Object DeviceLocator, Capacity, Speed, ConfiguredClockSpeed, PartNumber
 ```
-
-### 2.4 换平台会怎样
-
-| 情况 | 影响 |
-|---|---|
-| 不开 EXPO（4800） | 带宽 −20%，速度大致等比下降 |
-| 只插单条内存 | 带宽腰斩，速度近乎腰斩（**双通道是硬前提**） |
-| Intel 12/13/14 代酷睿 | 无 AVX-512，自动回退 AVX2，明显更慢 |
-| 换密集（非 MoE）模型 | 每 token 读全部权重，带宽压力成倍上升 |
-
-> 换 CPU **不需要重新编译**：包里编译了全部 9 个指令集变体，运行时自动择优；但速度表需重测。
 
 ---
 
@@ -119,130 +121,122 @@ Get-CimInstance Win32_PhysicalMemory |
 | 项目 | 要求 |
 |---|---|
 | 系统 | Windows 10 / 11 **x64** |
-| CPU | **AMD Ryzen 推荐**（本包在 9950X 标定；无 9950X 可用 **7950X** 替代，配置不用改）；支持 AVX-512 更快 |
-| 内存 | **最低 16 GB** → IQ3_S；**推荐 32 GB 双通道** → Q4_K_M |
-| 磁盘 | 约 **22 GB**（Q4_K_M 20.6 + 视觉投影 0.84 + 程序）；IQ3_S 约 **14 GB** |
-| 显卡 | **可选**：NVIDIA 独显自动启用混合卸载（主力 **4 / 8 / 12 GB**，16 GB 更宽裕）；核显与 A/I 卡按纯 CPU |
-| 运行时 | **什么都不用装**（VC++ 运行库随包，PowerShell / curl 系统自带） |
+| CPU | 支持 AVX-512 的 x86-64（Zen 5 标定；包内含全部 CPU 变体，运行时自动择优） |
+| 内存 | **32 GB 推荐**（Q4_K_M 驻留约 22 GB）；24 GB 可选 Q3_K_M（驻留约 17.5 GB） |
+| 磁盘 | 约 **36 GB**（Q4_K_M 33.54 + MTP 头 1.27 + 程序；Q3_K_M 约 31 GB） |
+| 显卡 | **可选**：NVIDIA 独显（CUDA 12.x + `ggml-cuda.dll`）用于 prefill 加速与 MTP 草稿；无卡纯 CPU 可用 |
+| 运行时 | **什么都不用装**（VC++ 运行库随包；PowerShell / curl 系统自带） |
 
-### 3.1 怎么按内存 / 显存选
+| 显存 | 生成速度（32K 档，含 MTP） | 说明 |
+|---|---|---|
+| 无独显 / 核显 / A·I 卡 | **19.5\~20.7 t/s** | 解码纯 CPU；草稿也在 CPU |
+| NVIDIA（3 GB 实测） | **20\~24 t/s，PP 约 197 t/s** | 解码纯 CPU；GPU 做 prefill 与草稿，整层卸载不启用 |
 
-**内存决定「装不装得下」，显存决定「跑多快、上下文多大」。**
-
-| 内存 | 选这个量化 | 粗算需求 | 档位上限 |
-|---|---|---|---|
-| **16 GB** | **IQ3_S**（12.74 GB） | 13 + 1 + 2 = **16 GB** | **64K** |
-| **32 GB 双通道** | **Q4_K_M**（20.61 GB） | 21 + 1 + 2 ≈ **24 GB**（长上下文再 +1\~2） | **96K\~192K**（随显存） |
-| **64 GB 及以上** | Q4_K_M 及以上 | 内存不再是瓶颈 | **192K**，上限改由显存决定 |
-
-| 显存 | 生成速度 | 建议档位 | 说明 |
-|---|---|---|---|
-| 无独显 / 核显 / A·I 卡 | 约 **15.6 t/s** | **32K 起** | 纯 CPU 兜底，永远可用 |
-| **3 GB** | **23\~24 t/s** | **64K** | 标定卡，GTX 1060 实测 |
-| **4 GB** | 约 22 t/s（估） | **64K** | |
-| **8 GB** | **43\~47 t/s** | **96K** | RTX 2070 实测，专家 7 层上显存 |
-| **12 GB** | 50\~60 t/s（估） | **128K** | 专家 12 层 |
-| **14 GB** | 55\~65 t/s（估） | **128K** | 专家 14 层 |
-| **16 GB** | 70\~80 t/s（估） | **192K** | 专家 16 层 |
-| 24 GB 及以上 | — | **192K** | 层数与专家全上显存 |
-
-> 显存越大越快的原因：非专家权重压满 40 层后，**剩余显存继续把专家层搬上显存**
-> （`--n-cpu-moe K`，显存越大 K 越小），按「每 1 GB 显存 1 层专家」标定。
-> 12 / 14 / 16 GB 三档**本机没有对应显卡，速度未实测**，参数合法性由静态预算矩阵验证。
+> 显存不再决定「层数」：Qwen4 的 DeltaNet 层上 GPU 实测负优化，整层卸载已自动跳过。
+> 回滚旧版 Qwen3.6 时脚本恢复旧逻辑（旧数据在 TierManual 历史档）。
 
 ---
 
 ## 四、快速开始
 
-**第 1 步 · 拿包**：到 [Releases](../../releases) 下载 `...-no-model.zip`，解压得到统一文件夹 `ryzen-ddr5-moe-deploy-<版本>/`（建议英文路径；系统自带解压即可，若中文文件名显示乱码请改用 7-Zip / WinRAR）。
-包内含程序与文档，**不含模型**（20.6 GB），也**不含 CUDA 后端**（可选，见下）。
-或 `git clone https://github.com/liuda1999/ryzen-ddr5-moe-deploy.git`。
+**第 1 步 · 拿包**：下载 `ryzen-ddr5-moe-deploy-<版本>-no-model.zip`（Releases 附件）或
+`git clone`。解压得到统一文件夹，**不含模型**（需按第五节下载）。
 
 **第 2 步 · 双击 `启动大模型_StartModel.bat`**，首次会依次：
 
-1. **环境与安全检查**（10 项，有失败直接拦住，最后报出显卡与显存）；
-2. **检查模型** —— 没有就问你要 `1=IQ3_S / 2=Q4_K_M`，用系统 `curl` **断点续传**下载，已有则跳过；
-3. **选档位** —— 直接回车用推荐值；
+1. **环境与安全检查**（10 项，有失败直接拦住，最后报出显卡与内存）；
+2. **检查模型** —— 没有就问你要 `1=Q3_K_M / 2=Q4_K_M / 3=MTP 加速头`，用系统 `curl`
+   断点续传下载，已有则跳过（优先识别 `-hcq8` 优化版）；
+3. **选档位** —— 直接回车用推荐值（32K 档）；
 4. **深度思考** —— 直接回车 = 关闭（更快）。
 
 约 30\~90 秒后显示「启动成功」并打印 API 信息，浏览器打开即可对话。
 
 ```bat
 启动大模型_StartModel.bat            :: 再运行一次 = 关闭服务（释放内存）
+启动大模型_StartModel.bat start 1    :: 直接启动（档位 1）
+启动大模型_StartModel.bat start 1 quiet  :: 静默启动（不打开网页）
 启动大模型_StartModel.bat menu       :: 重启 / 打开网页 / 查看日志
 启动大模型_StartModel.bat status     :: 看服务状态与当前档位
+启动大模型_StartModel.bat check      :: 只看环境与安全检查
 ```
 
-**第 3 步 · NVIDIA 独显加速（默认开启，无需配置）**
+**第 3 步 · 速度优化（自动，无需配置）**
 
-```bat
-启动大模型_StartModel.bat start 2 nothink nogpu   :: 临时关掉做对比
-:: 长期关掉：把脚本顶部 GPU_MODE 改成 off
-```
+- **MTP 投机加速**：模型目录存在 `mtp-...-Q4_K_M.gguf`（1.27 GB，优先）或
+  `mtp-...-Q8_0.gguf`（1.88 GB，回退）时自动启用（`n_max=1`）；缺失时按纯 CPU 基线运行。
+- **GPU 的定位**：只做 prefill 与 MTP 草稿（`GGML_OP_OFFLOAD_MIN_BATCH=128`）。
+  CUDA 后端是可选件：不装时自动纯 CPU，仍可达到 19.5\~20.7 t/s。
+  整层卸载（`GPU_MODE=manual`）对 Qwen4 不推荐。
 
-| GPU 加速需要 | 说明 |
+<details>
+<summary>CUDA 后端准备（可选：prefill 加速与草稿上 GPU 需要）</summary>
+
+| 需要什么 | 说明 |
 |---|---|
-| NVIDIA 显卡驱动 | 机器本来就有 |
-| **CUDA 运行库**（3 个 DLL，≈770 MB） | **不随驱动安装**；复用本机已有 CUDA / PyTorch 的最省事，加进 `PATH` |
-| **CUDA 后端** `ggml-cuda.dll` | 从 llama.cpp 官方 Windows CUDA 预编译包取出，放进 `llama.cpp\build-zen5\bin\` |
+| NVIDIA 显卡驱动 | 提供 `nvcuda.dll` |
+| CUDA 运行库（3 个 DLL，≈770 MB） | 不随驱动安装；复用本机已有 CUDA / PyTorch 目录加进 `PATH` 即可 |
+| `ggml-cuda.dll` | 本仓库构建产物或来自 llama.cpp Windows CUDA 预编译包，放入 `llama.cpp\build-zen5\bin\` |
 
-`环境检查_EnvCheck.bat` 第 11 项会逐条告诉你缺什么。两个前提：**必须 CUDA 12.x**；
-后端 **API 版本须与本项目一致（当前 3）**，否则拒绝加载并**自动退回纯 CPU**（安全失败，不崩溃）。
+`环境检查_EnvCheck.bat` 第 11 项「GPU 支持自检」会逐条提示缺什么。后端 API 版本须与本项目一致（当前 3）。
+</details>
 
 ---
 
 ## 五、模型下载
 
-来源：[unsloth/Qwen3.6-35B-A3B-GGUF](https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF)（**无 MTP 版**，`hf-mirror.com` 为国内镜像）。
-**不要**用 `...-MTP-GGUF` 仓（带 MTP，实测慢约 14%）；下载后可用
-`python _维护脚本\gguf_inspect.py <模型>` 确认 `MTP 头张量数: 0`。
+来源：[aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF)
+（社区 heretic + uncensored 量化，`hf-mirror.com` 国内镜像）。
+
+**为什么用社区版而不用官方版**：官方 [Qwen/Qwen4-35B-A3B](https://hf-mirror.com/Qwen/Qwen4-35B-A3B)
+（Apache-2.0）只发布 BF16 safetensors（33 分片，**无 GGUF**），llama-server 无法直接加载；
+且本项目声明的本地部署用途需要去除拒绝行为的版本 —— Heretic（自动化 abliteration）+
+OpenUncensored 权重编辑，行为可审计（Q4_K_M 显式拒绝 1/100，官方对照 99/100），
+质量损失可量化（KLD 0.0873、top-token 一致率 88.1%）。该 GGUF 声明 `qwen4exp`，
+与本项目定制内核实现同名同源，拷入 models 目录即用。
 
 | 文件 | 大小 | 建议 |
 |---|---|---|
-| **[Qwen3.6-35B-A3B-UD-Q4_K_M.gguf](https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf?download=true)** | **20.61 GB** | **推荐**（32 GB 内存）；无 MTP，质量好 |
-| [Qwen3.6-35B-A3B-UD-IQ3_S.gguf](https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-IQ3_S.gguf?download=true) | 12.74 GB | 16 GB 内存首选；快约 5%，质量略降 |
-| [mmproj-BF16.gguf](https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/mmproj-BF16.gguf?download=true) | 0.84 GB | 视觉投影（看图才需要，内置下载不含它） |
+| [Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q4_K_M.gguf?download=true) | **33.54 GB**（驻留约 21.9） | **推荐**（32 GB 内存）；KLD 0.0873 / 一致率 88.1% |
+| [Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/Qwen4-35B-A3B-heretic-uncensored-Q3_K_M.gguf?download=true) | 29.05 GB（驻留约 17.5） | 24 GB 内存首选；质量略降（KLD 0.1905） |
+| [mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mtp-Qwen4-35B-A3B-heretic-uncensored-Q8_0.gguf?download=true) | 1.88 GB | MTP 加速头（回退版；本地优先用重定量化的 Q4_K_M 版 1.27 GB） |
+| [mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf](https://hf-mirror.com/aimeri/Qwen4-35B-A3B-heretic-uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf?download=true) | 0.84 GB | 视觉投影（**后续阶段启用**，当前不需要，加载会慢约 12% PP） |
 
-全部放到 `llama.cpp\models\`。命令与校验值见 [`下载模型.md`](llama.cpp/models/下载模型.md)。
+全部放到 `llama.cpp\models\`。精确字节数与校验见 [`下载模型.md`](llama.cpp/models/下载模型.md)。
 
-**换成别的模型**：两个官方量化放进目录即自动识别；换成完全不同的模型改一行（**保存为 ANSI**，
-或改 `_维护脚本\gen_toggle.py` 重新生成）：
-
-```bat
-set "MODEL=%ROOT%llama.cpp\models\你的模型.gguf"
-```
-
-选型优先 **MoE 结构**、量化后体积不超过可用内存。
+> **本地优化件**：① 主模型 `...-Q4_K_M-hcq8.gguf`（BF16/F32 张量转 Q8_0，每 token 少读 400 MB，
+> 启动器优先识别，由 `_维护脚本/requant_hc_q8.py` 生成）；② 加速头优先 `mtp-...-Q4_K_M.gguf`
+> （由 Q8_0 经 `llama-quantize --allow-requantize` 重定量化，1.27 GB），官方 Q8_0 文件作回退。
 
 ---
 
 ## 六、档位速查
 
-启动脚本按显存自动推荐档位（直接回车即用）。**档位只决定上下文上限，速度看实际填充量。**
+启动脚本按内存自动推荐档位（直接回车即用）。**档位只决定上下文上限**（Qwen4 不做 GPU 卸层，
+速度与档位大小基本无关，长上下文时 decode 略降）。
 
-| 档位 | 上下文 | 输出建议 max_tokens | 建议显存 | 需内存 IQ3_S / Q4_K_M |
+| 档位 | 上下文 | 输出建议 max_tokens | 线程 | 需内存（Q3_K_M / Q4_K_M） |
 |---|---|---|---|---|
-| **1 短任务档** | **32K** | 8192 | 无 N 卡 / ≤4 G | 16 / 24 GB |
-| 2 中档 | 48K | 12288 | ≤4 G | 16 / 24 GB |
-| **3 标准档** | **64K** | 16384 | **3\~4 G** | 16 / 24 GB |
-| 4 长文档档 | 96K | 24576 | **8 G** | 17 / 25 GB |
-| 5 超长档 | 128K | 32768 | **12 G** | 17 / 25 GB |
-| 6 长上下文档 | 160K | 40960 | **14 G** | 18 / 26 GB |
-| 7 极限档 | 192K | 49152 | 24 G 及以上 | 18 / 26 GB |
+| **1 短任务档** | **32K** | 8192 | 8 | 24 / 32 GB |
+| 2 中档 | 48K | 12288 | 8 | 24 / 32 GB |
+| **3 标准档** | **64K** | 16384 | 8 | 24 / 32 GB |
+| 4 长文档档 | 96K | 24576 | 8 | 25 / 33 GB |
+| 5 超长档 | 128K | 32768 | 8 | 25 / 33 GB |
+| 6 长上下文档 | 160K | 40960 | 8 | 26 / 34 GB |
+| 7 极限档 | 192K | 49152 | 8 | 26 / 34 GB |
 
-> 每档能上几层由启动时的**空闲显存**自动算，打印在「显存预算」行里；
-> 显存不够时自动降层、必要时退回纯 CPU 并明确提示，不是故障。
-> 3 GB 卡在 160K / 192K 档层数很低，建议选小一档。
-> 各档位的层数、KV 占用与实测速度见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)。
+> 实测只在 **32K 档（档位 1）** 做过验收：短提示 20\~22 t/s、1.5K 上下文后 21 t/s、PP 约 197 t/s；
+> 更高档位参数合法性由静态预算矩阵验证，速度未实测。
+> 档位实际启动参数（Qwen4 自动设置）：`-ngl 0 --threads 8 --threads-batch 8 -ub 1536 -fa on
+> --load-mode none` + 环境变量 `GGML_OP_OFFLOAD_MIN_BATCH=128` + MTP 草稿。
+> 各档位的预算细节见 [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md)。
 
 **几条要知道的：**
 
-- **速度看实际填了多少**：同一档位填 3 万和填 6 万差一倍以上。真实填充量读日志 `prompt eval time` 行的 token 数。
-- **prefill 与 decode 是两个瓶颈**：prefill 由 GPU 承担（`--op-offload` 把 MoE 交给显卡），decode 由 CPU 承担。
-  让两边各干自己快的活，比强行让 CPU 满载更快。
-- **显存被桌面程序抢走会直接掉层数**：感觉变慢先关浏览器 / 视频再启动。
-- **视觉塔走系统内存**（`MMPROJ_OFFLOAD=host`），只在处理图片时才算，对文本速度无影响。
-- **KV 一律 q8_0**：全精度 KV 等于白扔一半权重空间，量化代价实测约 0.7%。
+- **速度看实际填充量**：长上下文下 decode 会略慢（KV 增长、QSA 索引开销）。
+- **首字延迟看 prefill**：GPU 参与 prefill 时约 200 t/s（1.5K 提示约 7 秒）；没装 CUDA 时约 129 t/s。
+- **MTP 加速是锦上添花**：去掉 MTP 仍有 19.5\~20.7 t/s；保留可达 20\~24 t/s。
+- **不加载 mmproj**：加载视觉塔会让纯文本 PP 慢约 12%。
 
 ---
 
@@ -254,7 +248,7 @@ set "MODEL=%ROOT%llama.cpp\models\你的模型.gguf"
 ```
 
 关闭后不生成思考链，答案相同但输出 token 少一个数量级。
-服务端用 `--reasoning off`，只影响生成阶段，对 prompt 长度几乎无影响；不支持思考链的模型无副作用。
+服务端用 `--reasoning off`，只影响生成阶段；不支持思考链的模型无副作用。
 
 ---
 
@@ -282,13 +276,10 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 ```
 
 **密钥要点**：存在 `api-key.txt`，首次启动自动生成；**区分大小写、不要加 `sk-` 前缀**；
-**只认请求头** `Authorization: Bearer`，不支持 `?api_key=`；客户端「模型名」留空即可。
+**只认请求头** `Authorization: Bearer`；客户端「模型名」留空即可。
 
-**`max_tokens` 填多少**：上限 = 当前档位 ctx − 实际输入 token。脚本已按 `ctx ÷ 4`
-给出每档参考值（见「六、档位速查」表的「输出建议 max_tokens」列，也显示在档位菜单与启动信息里）。
-
-> 开思考时思考 token 也算在输出预算里，太小会只吐思考过程就被截断（`finish_reason=length`）。
-> 填得比剩余上下文还大不会报错，服务端按剩余量截断。
+**`max_tokens` 填多少**：上限 = 当前档位 ctx − 实际输入 token。脚本按 `ctx ÷ 4` 给出建议值
+（见档位表与启动信息）。开思考时思考 token 也算在输出预算里。
 
 ### 局域网访问
 
@@ -309,21 +300,21 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 | 文档 | 面向 | 内容 |
 |---|---|---|
 | [`使用说明_UserGuide.md`](使用说明_UserGuide.md) | 使用者 | 安装、依赖、路径约定、常见问题排查 |
-| [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md) | 调优者 | 全部实测档位、内存换算、平台差异、两阶段瓶颈 |
-| [`部署说明_DeployNotes.txt`](部署说明_DeployNotes.txt) | 维护者 | 构建过程、AVX-512 变体选择、实测记录 |
-| [`验收报告_AcceptanceReport.md`](验收报告_AcceptanceReport.md) | 维护者 | 验收测试项与结论、修复记录 |
+| [`参数阶梯手册_TierManual.md`](参数阶梯手册_TierManual.md) | 调优者 | 当前实测数据、内存换算、Qwen4 调优判决与踩坑 |
+| [`部署说明_DeployNotes.txt`](部署说明_DeployNotes.txt) | 维护者 | 构建、内核改动、实测记录与发布 |
 | [`分发包清单_PackageManifest.txt`](分发包清单_PackageManifest.txt) | 分发 | 每个文件的字节数 + SHA256 |
+| [`llama.cpp/models/下载模型.md`](llama.cpp/models/下载模型.md) | 使用者 | 模型文件获取、精确字节数、校验 |
 | [`_维护脚本/说明.md`](_维护脚本/说明.md) | 维护者 | 各脚本作用、踩坑记录 |
 
 ```
 .
 ├── 启动大模型_StartModel.bat      ← 主入口：未运行则启动，已运行则关闭
-├── 环境检查_EnvCheck.bat          ← 11 项体检（比启动脚本内置的 10 项多一项 GPU 支持自检）
+├── 环境检查_EnvCheck.bat          ← 11 项体检（含 GPU 支持自检）
 ├── 开放局域网端口_OpenLanPort.bat ← 放行防火墙（管理员运行一次）
 ├── 重新编译_Rebuild.bat           ← 从源码重编（需 Visual Studio）
 ├── _维护脚本\                     ← 脚本生成器与维护工具（改 bat 请改这里）
 └── llama.cpp\                     ← 源码 + 编译产物 + 模型目录
-    ├── build-zen5\bin\            ← exe / dll（9 个 CPU 变体 + VC++ 运行时）
+    ├── build-zen5\bin\            ← exe / dll（含定制 Qwen4 内核与 CPU 变体）
     └── models\                    ← 模型放这里（.gguf 不进仓库）
 ```
 
@@ -335,19 +326,18 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 ## 十、已知限制
 
 1. **仅 Windows x64**（`.bat` + PowerShell）。
-2. **首次对话可能很慢**：客户端注入上万 token 的系统提示 / 工具定义时，光读提示就要几分钟。
+2. **首次对话可能很慢**：客户端注入上万 token 的系统提示 / 工具定义时，光读提示就要几秒到几十秒。
    排查看 `logs\` 最新日志的 `n_tokens =`。
-3. **没有 N 卡按纯 CPU**：约 15.6 t/s，不适合高并发。
-4. **GPU 混合卸载只支持 NVIDIA 独显**，且默认开启；需自备 CUDA 运行库与 `ggml-cuda.dll`，
-   缺它一律纯 CPU，不影响使用。公开发行包**刻意不带**后端（项目自编版只含 sm_61 Pascal 机器码）。
-   **显存越界会被 WDDM 分页，速度暴跌** —— 宁可少放几层，脚本已按空闲显存自动留余量。
-5. **96K 及以上档位本机未实测**（3 GB 卡最高实测到 64K）；更高档位的参数合法性
-   由静态预算矩阵（9 卡 × 7 档）验证，速度属外推。
-6. **单模型服务**，不排队、不调度；`--parallel 1` 下并发请求会排队。
-7. **档位速度是特定硬件实测值**，换 CPU / 内存频率 / 量化级别后需重测。
+3. **解码为纯 CPU**：GPU 只做 prefill 与 MTP 草稿；整层卸载对 Qwen4 实测负优化（3.97 t/s），
+   已自动跳过；`GPU_MODE=manual` 可强制但不推荐。
+4. **MTP 加速可选**：加速头缺失只是回落到纯 CPU 基线（19.5\~20.7 t/s），不影响使用；
+   `--spec-draft-n-max` 不要调大（1 最优，2 起收益转负）。
+5. **仅 32K 档做过完整验收**（20\~24 t/s）；96K 及以上档位只做过静态预算验证，速度属外推。
+6. **单模型服务**，不排队、不调度；并发请求按槽位排队。
+7. **速度是特定硬件实测值**（9950X + DDR5-6000），换 CPU / 内存频率 / 量化级别后需重测。
 8. **内置下载需要系统 `curl`**（Win10 1803+ 自带）；检测不到就提示手动下载，不卡启动。
 9. **中文路径可用，仍建议英文路径**。
-10. **内存带宽是天花板**：想更快只能加带宽（更高频 DDR5 / 双通道双 rank），调线程与批大小已到极限。
+10. **内存带宽是天花板**：想更快只能加带宽（更高频 DDR5 / 双通道双 rank）。
 
 ---
 
@@ -366,14 +356,6 @@ client = OpenAI(base_url="http://127.0.0.1:35035/v1", api_key="<你的密钥>")
 **第三方组件**：[llama.cpp](https://github.com/ggml-org/llama.cpp)（**MIT**，本仓库 `llama.cpp\`
 为其源码快照与编译产物，**该部分可依 MIT 含商业使用**）；VC143 CRT / OpenMP 运行时（可再分发）；
 **模型权重不在本仓库**，许可见模型页。`assets\` 下的 Logo 版权归作者，仅用于标识本项目。
-**设计致谢**：启动器的「显存不足自动降级 / 启动前等待释放 / 显存对账」调度策略参考
-[Strata](https://github.com/Niko1221/Strata)（**MIT**）的「显存弹性」设计，仅借鉴思想、未使用其代码。
 
 **免责声明**：本项目按「现状」提供，不对推理结果准确性、服务稳定性或由此产生的损失负责。
 对外服务请保留密钥鉴权，不要暴露到公网。
-
----
-
-**关键词**：消费级显卡跑大模型 · 显存与内存混合承担 · GPU 混合卸载 · GPU/CPU 协同 · MoE 混合专家 ·
-30B\~35B 本地大模型 · Token 生成速度 · AMD Ryzen · Zen 5 · DDR5 · EXPO · 双通道内存 · 内存带宽 ·
-llama.cpp · GGUF · 量化 · AVX-512 · VNNI · VBMI · Windows · OpenAI 兼容 API · **源码公开（非商业授权）**

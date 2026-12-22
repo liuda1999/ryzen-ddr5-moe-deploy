@@ -483,6 +483,7 @@ enum llm_tensor {
     LLM_TENSOR_ATTN_K,
     LLM_TENSOR_ATTN_V,
     LLM_TENSOR_ATTN_QKV,
+    LLM_TENSOR_ATTN_QKV_GATE,       // qwen4exp fused
     LLM_TENSOR_ATTN_OUT,
     LLM_TENSOR_ATTN_NORM,
     LLM_TENSOR_ATTN_NORM_2,
@@ -555,6 +556,7 @@ enum llm_tensor {
     LLM_TENSOR_SSM_NORM,
     LLM_TENSOR_SSM_OUT,
     LLM_TENSOR_SSM_BETA_ALPHA,      // qwen3next
+    LLM_TENSOR_SSM_BETA_ALPHA_CAT,  // qwen4exp fused
     LLM_TENSOR_SSM_ALPHA,           // qwen3.5
     // Kimi Linear KDA (using SSM_ prefix for consistency)
     LLM_TENSOR_SSM_CONV1D_Q,        // kimi: Q conv1d weight
@@ -634,10 +636,12 @@ enum llm_tensor {
     LLM_TENSOR_HC_FFN_SCALE,
     LLM_TENSOR_HC_ATTN_NORM,   // qwen4exp
     LLM_TENSOR_HC_ATTN_DOWN,   // qwen4exp
+    LLM_TENSOR_HC_ATTN_DOWN_INJECT, // qwen4exp fused
     LLM_TENSOR_HC_ATTN_UP,     // qwen4exp
     LLM_TENSOR_HC_ATTN_INJECT, // qwen4exp
     LLM_TENSOR_HC_FFN_NORM,    // qwen4exp
     LLM_TENSOR_HC_FFN_DOWN,    // qwen4exp
+    LLM_TENSOR_HC_FFN_DOWN_INJECT,  // qwen4exp fused
     LLM_TENSOR_HC_FFN_UP,      // qwen4exp
     LLM_TENSOR_HC_FFN_INJECT,  // qwen4exp
     LLM_TENSOR_PLE_KEY,        // qwen4exp

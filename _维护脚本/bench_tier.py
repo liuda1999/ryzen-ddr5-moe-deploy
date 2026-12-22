@@ -11,9 +11,10 @@
 """
 import os, time, json, argparse, subprocess, urllib.request
 
-BIN = "E:/llm-cpp/llama.cpp/build-zen5/bin/llama-server.exe"
-MMPROJ = "E:/llm-cpp/llama.cpp/models/mmproj-BF16.gguf"
-LOGDIR = "E:/llm-cpp/logs"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "llama.cpp", "build-zen5", "bin", "llama-server.exe")
+MMPROJ = os.path.join(ROOT, "llama.cpp", "models", "mmproj-Qwen4-35B-A3B-heretic-uncensored-BF16.gguf")
+LOGDIR = os.path.join(ROOT, "logs")
 ASK = "请用简洁的中文解释一下什么是 MoE 混合专家模型，它在推理时为什么比稠密模型省算力，并举一个生活中的类比。"
 FILL = ("下面是一段用于填充上下文的说明文字，内容本身不重要，仅用于测试长上下文下的推理性能。"
         "混合专家模型在每一层放置多个前馈子网络，推理时只激活其中少数几个，从而在参数量很大时把计算量控制住。\n")

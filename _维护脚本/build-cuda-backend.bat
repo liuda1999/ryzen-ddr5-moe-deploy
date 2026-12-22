@@ -30,11 +30,11 @@ set "MSVC=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\
 set "SDK=C:\Program Files (x86)\Windows Kits\10"
 set "SDKVER=10.0.26100.0"
 set "CUDA=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
-set "PY=C:\Users\15910\.workbuddy\binaries\python\versions\3.13.12\Scripts"
-set "SRC=E:\llm-cpp\llama.cpp"
-set "BUILD=E:\llm-cpp\llama.cpp\build-cuda"
+set "ROOT=%~dp0.."
+set "SRC=%ROOT%\llama.cpp"
+set "BUILD=%ROOT%\llama.cpp\build-cuda"
 
-set "PATH=%MSVC%\bin\Hostx64\x64;%SDK%\bin\%SDKVER%\x64;%CUDA%\bin;%PY%;%PATH%"
+set "PATH=%MSVC%\bin\Hostx64\x64;%SDK%\bin\%SDKVER%\x64;%CUDA%\bin;%PATH%"
 set "INCLUDE=%MSVC%\include;%SDK%\Include\%SDKVER%\ucrt;%SDK%\Include\%SDKVER%\shared;%SDK%\Include\%SDKVER%\um"
 set "LIB=%MSVC%\lib\x64;%SDK%\Lib\%SDKVER%\ucrt\x64;%SDK%\Lib\%SDKVER%\um\x64"
 
